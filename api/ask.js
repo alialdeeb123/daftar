@@ -2,7 +2,12 @@
 // The page at / posts here; the Gemini key lives only in the Vercel environment
 // (GEMINI_API_KEY) and is never sent to the browser.
 //
-// Contract: POST /api/ask  {question, subject, sources?}  ->  {answer, source, model}
+// Contract: POST /api/ask {question, subject, sources?} -> {answer, source, model}
+//
+// Notes uploaded through the control page (/api/admin) live in Vercel Blob.
+// If any of them match the question, their excerpts are added to the sources
+// before the model is called. If the notes are missing or the store is not
+// configured, the chat answers exactly as it did before.
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 const KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -15,6 +20,21 @@ let goodModel = null;
 // Vercel's default function limit is short, so the whole request has a hard budget.
 const BUDGET_MS = Number(process.env.ASK_BUDGET_MS || 9000);
 
+// The control page module also owns the notes lookup. It is required lazily so a
+// problem there can never stop the chat from answering.
+let notesModule = null;
+function getNotesModule() {
+  if (!notesModule) {
+    try {
+      const mod = require('./admin.js');
+      if (mod && typeof mod.notesFor === 'function') notesModule = mod;
+    } catch (e) {
+      console.error('notes module unavailable: ' + e.message);
+    }
+  }
+  return notesModule;
+}
+
 function systemPrompt(subject) {
   return [
     'أنت مساعد دراسي لطلبة كلية التجارة، جامعة قنا. اللغة: عربي مصري بسيط وواضح.',
@@ -25,6 +45,7 @@ function systemPrompt(subject) {
     '2) ما تخترعش أرقام أو أسماء مراجع أو صفحات.',
     '3) لو السؤال مش واضح، اسأل سؤال توضيحي قصير بدل ما تخمن.',
     '4) لو السؤال خارج مواد التجارة، قول إن ده خارج نطاقك.',
+    '5) لو استخدمت نص من المصادر المرفقة، حط اسم المصدر في حقل "source" زي ما هو مكتوب.',
     'ردّك في صيغة JSON بالشكل ده بالظبط: {"answer": "نص الإجابة", "source": "اسم المصدر أو null"}',
   ]
     .filter(Boolean)
@@ -166,12 +187,23 @@ module.exports = async (req, res) => {
   const question = String(data.question || '').trim().slice(0, 1200);
   if (!question) return json(res, 400, { error: 'empty question' });
   const subject = String(data.subject || '').trim().slice(0, 120);
-  const sources = Array.isArray(data.sources) ? data.sources.slice(0, 5) : [];
+  let sources = Array.isArray(data.sources) ? data.sources.slice(0, 5) : [];
+
+  // Notes from the control page: best effort, never blocking the answer.
+  try {
+    const mod = getNotesModule();
+    if (mod) {
+      const extra = await mod.notesFor(question, 6500, 6, subject);
+      if (extra.length) sources = extra.concat(sources).slice(0, 8);
+    }
+  } catch (e) {
+    console.error('notes lookup failed: ' + e.message);
+  }
 
   const started = Date.now();
   try {
     const out = await askGemini(question, subject, sources, started + BUDGET_MS);
-    console.log(`ask ok model=${out.model} ms=${Date.now() - started} q=${question.length}ch`);
+    console.log(`ask ok model=${out.model} ms=${Date.now() - started} q=${question.length}ch notes=${sources.length}`);
     return json(res, 200, { answer: out.answer, source: out.source, model: out.model });
   } catch (e) {
     const status = e.status === 400 || e.status === 401 || e.status === 403 ? 502 : 500;
