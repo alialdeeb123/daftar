@@ -43,7 +43,16 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
 .badge{display:inline-block;background:var(--tealsoft);color:var(--teald);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;vertical-align:middle}
 .setup{border-color:#F3D6D1;background:var(--red-soft)}
 .setup b{color:var(--red)}
-.hint{color:var(--ink3);font-size:13px;margin:10px 4px 0}
+.hint{color:var(--ink-3);font-size:13px;margin:10px 4px 0}
+.row-item{display:grid;gap:6px;padding:12px 0;border-top:1px solid var(--line-2)}
+.row-item:first-child{border-top:0;padding-top:4px}
+.line2{display:flex;gap:8px;align-items:center}
+.line2 select{flex:1;margin:0}
+.ctrls{display:flex;gap:6px;flex:0 0 auto}
+.mini-btn{background:#fff;border:1px solid var(--line);color:var(--ink2);padding:9px 11px;font-size:14px;border-radius:10px;line-height:1;font-weight:700}
+.mini-btn:active{background:var(--tealsoft)}
+.del-mini{color:var(--red);border-color:#F3D6D1;background:var(--red-soft)}
+.in-name{margin:0!important}
 .bar{height:6px;background:var(--tealsoft);border-radius:999px;overflow:hidden;margin-top:8px}
 .bar i{display:block;height:100%;background:var(--teal);width:0}
 </style>
@@ -99,6 +108,35 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
       <h2>المذكرات <span id="count" class="badge">٠</span></h2>
       <p id="empty" class="muted small" hidden>لسه مفيش مذكرات. أول ما تحفظ واحدة، الشات هيبدأ يجاوب منها.</p>
       <div id="list"></div>
+    </div>
+
+    <div class="card" id="appCard" hidden>
+      <h2>التطبيق</h2>
+      <p class="muted small">السنين والمواد والأزرار اللي الطلبة بيشوفوها. عدّل براحتك، وبعدين دوس <b>احفظ التغييرات</b>.</p>
+
+      <div class="st" style="margin-top:16px">السنين</div>
+      <div id="yearsList"></div>
+      <div class="row"><button id="addYear" class="secondary" type="button">+ سنة</button></div>
+
+      <div class="st" style="margin-top:22px">المواد</div>
+      <div id="subjectsList"></div>
+      <div class="row"><button id="addSubject" class="secondary" type="button">+ مادة</button></div>
+
+      <div class="st" style="margin-top:22px">أزرار شاشة المادة</div>
+      <div id="toolsList"></div>
+      <div class="row"><button id="addTool" class="secondary" type="button">+ زرار</button></div>
+
+      <div class="row" style="margin-top:20px">
+        <button id="saveConfig" class="primary" type="button">احفظ التغييرات</button>
+        <span id="cfgMsg" class="muted small"></span>
+      </div>
+    </div>
+
+    <div class="card" id="usersCard" hidden>
+      <h2>المستخدمين <span id="userCount" class="badge">٠</span></h2>
+      <p class="muted small">كل اللي دخلوا التطبيق بحساب جوجل.</p>
+      <p id="usersEmpty" class="muted small" hidden>لسه محدش سجل دخول.</p>
+      <div id="usersList"></div>
     </div>
 
     <p class="hint">الصفحة دي سرية — لينكها <b>/admin.html</b> وكلمة السر معاك انت بس. أي حد يفتحها من غير كلمة السر مش هيقدر يعمل حاجة.</p>
@@ -184,6 +222,8 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
       if (j.ok) { state.notes = j.notes; render(); }
       else if (j.error === 'storage_not_configured') { showSetup(); }
     });
+    loadConfig();
+    loadUsers();
   }
 
   function showSetup(){
@@ -225,7 +265,8 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
     if (!title) { title = text.slice(0, 40).replace(/\s+/g, ' '); }
     el('saveBtn').disabled = true;
     say(el('saveMsg'), 'بنحفظ...', '');
-    api('save', { title: title, subject: el('subject').value, text: text }).then(function(j){
+    var subj = noteSubject();
+    api('save', { title: title, subject: subj.name, subjectId: subj.id, text: text }).then(function(j){
       el('saveBtn').disabled = false;
       if (j.ok) {
         state.notes = j.notes;
@@ -355,6 +396,283 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
       msg.textContent = 'اتقرا ✓';
     }).catch(function(){ msg.textContent = ''; alert('مقدرتش أقرا الملف.'); });
   });
+
+  /* ---------- the app: years, subjects, buttons ---------- */
+  var cfg = null;
+  var GOTO = [['solve', 'حل مسائل'], ['summary', 'ملخصات'], ['practice', 'تمارين'], ['chat', 'الشات'], ['home', 'الرئيسية']];
+
+  function nid(prefix) {
+    return prefix + Date.now().toString(36).slice(-3) + Math.random().toString(36).slice(2, 4);
+  }
+  function mk(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function swap(list, i, dir) {
+    var j = i + dir;
+    if (j < 0 || j >= list.length) return false;
+    var t = list[i];
+    list[i] = list[j];
+    list[j] = t;
+    return true;
+  }
+  function ctrls(list, i, rerender, onDelete) {
+    var box = mk('div', 'ctrls');
+    var up = mk('button', 'mini-btn', '↑');
+    up.type = 'button';
+    up.onclick = function () { if (swap(list, i, -1)) rerender(); };
+    var dn = mk('button', 'mini-btn', '↓');
+    dn.type = 'button';
+    dn.onclick = function () { if (swap(list, i, 1)) rerender(); };
+    var del = mk('button', 'mini-btn del-mini', '✕');
+    del.type = 'button';
+    del.onclick = onDelete;
+    box.appendChild(up);
+    box.appendChild(dn);
+    box.appendChild(del);
+    return box;
+  }
+
+  function defaultConfig() {
+    return {
+      years: [{ id: 'y1', name: 'سنة أولى' }, { id: 'y2', name: 'سنة تانية' }, { id: 'y3', name: 'سنة تالتة' }, { id: 'y4', name: 'سنة رابعة' }],
+      subjects: [
+        { id: 's1', name: 'اقتصاد جزئي', yearId: 'y2' },
+        { id: 's2', name: 'محاسبة مالية', yearId: 'y2' },
+        { id: 's3', name: 'إحصاء', yearId: 'y2' },
+        { id: 's4', name: 'إدارة أعمال', yearId: 'y2' },
+      ],
+      tools: [
+        { id: 't1', label: 'حل مسائل', sub: 'خطوة بخطوة', goto: 'solve' },
+        { id: 't2', label: 'ملخصات', sub: 'من مذكراتك', goto: 'summary' },
+        { id: 't3', label: 'تمارين', sub: 'على المنهج', goto: 'practice' },
+      ],
+    };
+  }
+
+  function renderYears() {
+    var box = el('yearsList');
+    box.innerHTML = '';
+    cfg.years.forEach(function (y, i) {
+      var row = mk('div', 'row-item');
+      var input = mk('input', 'in-name');
+      input.type = 'text';
+      input.value = y.name;
+      input.placeholder = 'اسم السنة';
+      input.oninput = function () { y.name = input.value; };
+      row.appendChild(input);
+      var line = mk('div', 'line2');
+      line.appendChild(mk('span', 'muted small', 'ترتيب ' + ar(i + 1)));
+      line.appendChild(ctrls(cfg.years, i, renderYears, function () {
+        if (cfg.years.length <= 1) { alert('لازم تفضل سنة واحدة على الأقل.'); return; }
+        var used = cfg.subjects.filter(function (x) { return x.yearId === y.id; }).length;
+        if (used && !confirm('في ' + used + ' مادة على السنة دي. هتتنقل لأول سنة تانية. نكمل؟')) return;
+        cfg.years.splice(i, 1);
+        var first = cfg.years[0].id;
+        cfg.subjects.forEach(function (x) { if (x.yearId === y.id) x.yearId = first; });
+        renderYears();
+        renderSubjects();
+      }));
+      row.appendChild(line);
+      box.appendChild(row);
+    });
+  }
+
+  function renderSubjects() {
+    var box = el('subjectsList');
+    box.innerHTML = '';
+    if (!cfg.subjects.length) {
+      box.appendChild(mk('p', 'muted small', 'مفيش مواد. دوس + مادة.'));
+    }
+    cfg.subjects.forEach(function (sub, i) {
+      var row = mk('div', 'row-item');
+      var input = mk('input', 'in-name');
+      input.type = 'text';
+      input.value = sub.name;
+      input.placeholder = 'اسم المادة';
+      input.oninput = function () { sub.name = input.value; };
+      row.appendChild(input);
+      var line = mk('div', 'line2');
+      var sel = mk('select', 'in-year');
+      cfg.years.forEach(function (y) {
+        var o = mk('option', null, y.name);
+        o.value = y.id;
+        if (y.id === sub.yearId) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.onchange = function () { sub.yearId = sel.value; };
+      line.appendChild(sel);
+      line.appendChild(ctrls(cfg.subjects, i, renderSubjects, function () {
+        if (!confirm('تمسح مادة «' + (sub.name || '') + '»؟')) return;
+        cfg.subjects.splice(i, 1);
+        renderSubjects();
+        fillSubjectSelect();
+      }));
+      row.appendChild(line);
+      box.appendChild(row);
+    });
+  }
+
+  function renderTools() {
+    var box = el('toolsList');
+    box.innerHTML = '';
+    cfg.tools.forEach(function (t, i) {
+      var row = mk('div', 'row-item');
+      var label = mk('input', 'in-name');
+      label.type = 'text';
+      label.value = t.label;
+      label.placeholder = 'اسم الزرار';
+      label.oninput = function () { t.label = label.value; };
+      var sub = mk('input', 'in-name');
+      sub.type = 'text';
+      sub.value = t.sub || '';
+      sub.placeholder = 'سطر تحت الاسم (اختياري)';
+      sub.oninput = function () { t.sub = sub.value; };
+      row.appendChild(label);
+      row.appendChild(sub);
+      var line = mk('div', 'line2');
+      var sel = mk('select', 'in-goto');
+      GOTO.forEach(function (g) {
+        var o = mk('option', null, g[1]);
+        o.value = g[0];
+        if (g[0] === t.goto) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.onchange = function () { t.goto = sel.value; };
+      line.appendChild(sel);
+      line.appendChild(ctrls(cfg.tools, i, renderTools, function () {
+        if (!confirm('تمسح زرار «' + (t.label || '') + '»؟')) return;
+        cfg.tools.splice(i, 1);
+        renderTools();
+      }));
+      row.appendChild(line);
+      box.appendChild(row);
+    });
+  }
+
+  function noteSubject() {
+    var sel = el('subject');
+    var opt = sel.options[sel.selectedIndex];
+    if (!opt) return { name: 'عام', id: '' };
+    return { name: opt.getAttribute('data-name') || opt.textContent || 'عام', id: opt.getAttribute('data-id') || '' };
+  }
+
+  function fillSubjectSelect() {
+    var sel = el('subject');
+    var keep = noteSubject().id;
+    sel.innerHTML = '';
+    var list = (cfg && cfg.subjects && cfg.subjects.length) ? cfg.subjects : [{ id: '', name: 'عام' }];
+    list.forEach(function (sub) {
+      var o = mk('option', null, sub.name);
+      o.value = sub.id || '';
+      o.setAttribute('data-name', sub.name);
+      o.setAttribute('data-id', sub.id || '');
+      sel.appendChild(o);
+    });
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].getAttribute('data-id') === keep) sel.selectedIndex = i;
+    }
+  }
+
+  function renderApp() {
+    el('appCard').hidden = false;
+    renderYears();
+    renderSubjects();
+    renderTools();
+    fillSubjectSelect();
+  }
+
+  function loadConfig() {
+    api('config').then(function (j) {
+      cfg = (j && j.ok && j.config) ? j.config : defaultConfig();
+      if (!cfg.years || !cfg.years.length) cfg.years = defaultConfig().years;
+      if (!cfg.subjects) cfg.subjects = [];
+      if (!cfg.tools) cfg.tools = defaultConfig().tools;
+      renderApp();
+    }).catch(function () {
+      cfg = defaultConfig();
+      renderApp();
+    });
+  }
+
+  el('addYear').onclick = function () {
+    cfg.years.push({ id: nid('y'), name: '' });
+    renderYears();
+    var inputs = el('yearsList').querySelectorAll('.in-name');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  };
+  el('addSubject').onclick = function () {
+    cfg.subjects.push({ id: nid('s'), name: '', yearId: cfg.years[0] ? cfg.years[0].id : '' });
+    renderSubjects();
+    var inputs = el('subjectsList').querySelectorAll('.in-name');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  };
+  el('addTool').onclick = function () {
+    cfg.tools.push({ id: nid('t'), label: '', sub: '', goto: 'solve' });
+    renderTools();
+    var inputs = el('toolsList').querySelectorAll('.in-name');
+    if (inputs.length) inputs[0].focus();
+  };
+
+  el('saveConfig').onclick = function () {
+    var msg = el('cfgMsg');
+    var clean = {
+      years: cfg.years.filter(function (y) { return String(y.name || '').trim(); }),
+      subjects: cfg.subjects.filter(function (x) { return String(x.name || '').trim(); }),
+      tools: cfg.tools.filter(function (t) { return String(t.label || '').trim(); }),
+    };
+    if (!clean.years.length) { msg.className = 'msg err'; msg.textContent = 'لازم سنة واحدة على الأقل باسم.'; return; }
+    el('saveConfig').disabled = true;
+    msg.className = 'muted small';
+    msg.textContent = 'بنحفظ...';
+    api('config-save', { config: clean }).then(function (j) {
+      el('saveConfig').disabled = false;
+      if (j.ok) {
+        cfg = j.config;
+        renderApp();
+        msg.textContent = 'اتحفظت ✓';
+        setTimeout(function () { msg.textContent = ''; }, 2500);
+      } else {
+        msg.className = 'msg err';
+        msg.textContent = errText(j);
+      }
+    }).catch(function () {
+      el('saveConfig').disabled = false;
+      msg.className = 'msg err';
+      msg.textContent = 'مشكلة في الاتصال.';
+    });
+  };
+
+  /* ---------- everyone who signed in ---------- */
+  function shortDate(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+    } catch (e) { return ''; }
+  }
+
+  function loadUsers() {
+    api('users').then(function (j) {
+      if (!j || !j.ok) { el('usersCard').hidden = true; return; }
+      el('usersCard').hidden = false;
+      el('userCount').textContent = ar(j.users.length);
+      el('usersEmpty').hidden = j.users.length > 0;
+      var box = el('usersList');
+      box.innerHTML = '';
+      j.users.forEach(function (u) {
+        var row = mk('div', 'note');
+        var body = mk('div', 'body');
+        body.appendChild(mk('div', 'name', u.name || 'بدون اسم'));
+        var meta = (u.email || '') + ' • ' + ar(u.logins || 1) + ' دخول';
+        if (u.lastAt) meta += ' • آخر مرة ' + shortDate(u.lastAt);
+        body.appendChild(mk('div', 'meta', meta));
+        row.appendChild(body);
+        box.appendChild(row);
+      });
+    }).catch(function () { el('usersCard').hidden = true; });
+  }
 
   api('session').then(function(j){
     if (j.error === 'no_password' || (j.configured && j.configured.password === false)) { el('loginCard').hidden = true; showSetup(); return; }
