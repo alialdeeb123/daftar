@@ -109,23 +109,40 @@ function cleanSecret(v) {
   return String(v || '').trim().replace(/^["']+|["']+$/g, '').trim();
 }
 
-const RW_TOKEN = cleanSecret(process.env.BLOB_READ_WRITE_TOKEN);
+// A token pasted on a phone often arrives with spaces, newlines, quotes or the
+// whole `BLOB_READ_WRITE_TOKEN=...` line. Pull the token out of whatever came.
+function extractBlobToken(raw) {
+  const flat = String(raw || '').replace(/\s+/g, '');
+  const m = /vercel_blob_rw_([A-Za-z0-9]+)_([A-Za-z0-9_-]+)/.exec(flat);
+  return m ? { token: m[0], storeId: m[1] } : null;
+}
+
+const RW_RAW = String(process.env.BLOB_READ_WRITE_TOKEN || '');
+const RW_PARSED = extractBlobToken(RW_RAW);
+const RW_TOKEN = RW_PARSED ? RW_PARSED.token : '';
 const STORE_ENV = cleanSecret(process.env.BLOB_STORE_ID);
 const OIDC_TOKEN = cleanSecret(process.env.VERCEL_OIDC_TOKEN);
 
 function storeFromToken(t) {
-  const m = /^vercel_blob_rw_([A-Za-z0-9]+)_[A-Za-z0-9]+$/.exec(String(t || ''));
+  const m = /vercel_blob_rw_([A-Za-z0-9]+)_[A-Za-z0-9_-]+/.exec(String(t || '').replace(/\s+/g, ''));
   return m ? m[1] : '';
+}
+
+// What the deployment actually has, for diagnosing from outside. No values.
+function storageDiag() {
+  return {
+    token: !RW_RAW.trim() ? 'missing' : RW_TOKEN ? 'ok' : 'unusable',
+    storeId: STORE_ENV ? 'present' : 'missing',
+    oidc: OIDC_TOKEN ? 'present' : 'missing',
+    access: accessMode || null,
+  };
 }
 
 // Every credential the deployment has, best first. A hand-copied read-write
 // token that is malformed or stale must not hide a working store connection.
 function blobAuths() {
   const list = [];
-  if (RW_TOKEN) {
-    const storeId = storeFromToken(RW_TOKEN);
-    if (storeId) list.push({ token: RW_TOKEN, storeId, kind: 'rw' });
-  }
+  if (RW_TOKEN) list.push({ token: RW_TOKEN, storeId: RW_PARSED.storeId, kind: 'rw' });
   if (OIDC_TOKEN && STORE_ENV) list.push({ token: OIDC_TOKEN, storeId: STORE_ENV, kind: 'oidc' });
   return list;
 }
@@ -628,6 +645,7 @@ module.exports = async function handler(req, res) {
       ok: true,
       authed: isAuthed(req),
       configured: { password: Boolean(PASSWORD), storage: Boolean(blobAuth()) },
+      diag: storageDiag(),
     });
   }
 
