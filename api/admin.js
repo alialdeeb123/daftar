@@ -23,7 +23,7 @@ const NOTES_PATH = 'notes/daftar-notes.json';
 const COOKIE = 'daftar_admin';
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 const MAX_NOTE_CHARS = 400000;
-const MAX_TOTAL_CHARS = 900000;
+const MAX_TOTAL_CHARS = 2500000;
 const MAX_BODY_CHARS = 3000000;
 const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
 
@@ -522,7 +522,7 @@ function chunkNote(note) {
     } else {
       buf = buf ? buf + '\n\n' + p : p;
     }
-    if (chunks.length > 1500) break;
+    if (chunks.length > 3000) break;
   }
   push();
   return chunks;
@@ -537,9 +537,9 @@ async function loadChunks() {
   for (const n of doc.notes) {
     for (const c of chunkNote(n)) {
       chunks.push({ title: c.title, subject: c.subject, text: c.text, low: normalize(c.title + ' ' + c.text) });
-      if (chunks.length > 1500) break;
+      if (chunks.length > 3000) break;
     }
-    if (chunks.length > 1500) break;
+    if (chunks.length > 3000) break;
   }
   notesState = { at: Date.now(), chunks };
   return chunks;
