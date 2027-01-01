@@ -27,6 +27,11 @@ const MAX_TOTAL_CHARS = 500000;
 const MAX_BODY_CHARS = 3000000;
 const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
 
+const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const USER_COOKIE = 'daftar_user';
+const USERS_PATH = 'users/daftar-users.json';
+const JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+
 // ---------------------------------------------------------------- helpers
 
 function json(res, code, obj) {
@@ -218,6 +223,186 @@ function totalChars(notes) {
 
 function newId() {
   return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+// ---------------------------------------------------------------- Google sign-in
+// The browser gets an ID token from Google Identity Services; the server checks
+// its signature against Google's published keys and records the account.
+
+function sessionSecret() {
+  const explicit = (process.env.SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  return PASSWORD || '';
+}
+
+let jwksCache = { at: 0, keys: [] };
+
+function b64url(input) {
+  const s2 = String(input || '').replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(s2, 'base64');
+}
+
+async function googleKeys() {
+  if (jwksCache.at && Date.now() - jwksCache.at < 3600 * 1000) return jwksCache.keys;
+  const r = await fetch(JWKS_URL, { signal: AbortSignal.timeout(6000) });
+  if (!r.ok) throw new Error('jwks_' + r.status);
+  const j = await r.json();
+  const keys = Array.isArray(j.keys) ? j.keys : [];
+  if (!keys.length) throw new Error('jwks_empty');
+  jwksCache = { at: Date.now(), keys };
+  return keys;
+}
+
+async function verifyGoogleIdToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) throw new Error('bad_token');
+  const header = JSON.parse(b64url(parts[0]).toString('utf8'));
+  const payload = JSON.parse(b64url(parts[1]).toString('utf8'));
+  if (header.alg !== 'RS256') throw new Error('bad_alg');
+  const keys = await googleKeys();
+  const jwk = keys.find((k) => k.kid && k.kid === header.kid) || keys[0];
+  if (!jwk || !jwk.n || !jwk.e) throw new Error('no_key');
+  const key = crypto.createPublicKey({ key: { kty: 'RSA', n: jwk.n, e: jwk.e }, format: 'jwk' });
+  const ok = crypto.verify('RSA-SHA256', Buffer.from(parts[0] + '.' + parts[1]), key, b64url(parts[2]));
+  if (!ok) throw new Error('bad_signature');
+  const now = Math.floor(Date.now() / 1000);
+  if (!payload.exp || payload.exp < now - 60) throw new Error('expired');
+  const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (GOOGLE_CLIENT_ID && aud.indexOf(GOOGLE_CLIENT_ID) < 0) throw new Error('bad_audience');
+  if (payload.iss !== 'accounts.google.com' && payload.iss !== 'https://accounts.google.com') throw new Error('bad_issuer');
+  if (payload.email_verified === false) throw new Error('email_unverified');
+  if (!payload.sub) throw new Error('no_subject');
+  return payload;
+}
+
+function userCookieValue(sub) {
+  const mac = crypto.createHmac('sha256', sessionSecret()).update('user:' + sub).digest('hex');
+  return encodeURIComponent(sub) + '.' + mac;
+}
+
+function userSubFromRequest(req) {
+  if (!sessionSecret()) return null;
+  const raw = parseCookies(req.headers && req.headers.cookie)[USER_COOKIE];
+  if (!raw) return null;
+  const i = raw.lastIndexOf('.');
+  if (i < 1) return null;
+  let sub = '';
+  try { sub = decodeURIComponent(raw.slice(0, i)); } catch (e) { return null; }
+  const want = crypto.createHmac('sha256', sessionSecret()).update('user:' + sub).digest('hex');
+  return same(raw.slice(i + 1), want) ? sub : null;
+}
+
+async function readUsers() {
+  const raw = await blobReadText(USERS_PATH, 6000);
+  if (!raw) return { v: 1, updated: null, users: [] };
+  try {
+    const j = JSON.parse(raw);
+    if (j && Array.isArray(j.users)) return { v: 1, updated: j.updated || null, users: j.users };
+  } catch (e) { /* corrupt: start again rather than fail the sign-in */ }
+  return { v: 1, updated: null, users: [] };
+}
+
+async function writeUsers(doc) {
+  const out = { v: 1, updated: new Date().toISOString(), users: doc.users.slice(0, 1000) };
+  await blobWriteText(USERS_PATH, JSON.stringify(out));
+  return out;
+}
+
+async function recordUser(payload) {
+  const now = new Date().toISOString();
+  const doc = await readUsers();
+  const found = doc.users.find((u) => u.sub === payload.sub);
+  if (found) {
+    found.name = payload.name || found.name;
+    found.email = payload.email || found.email;
+    found.picture = payload.picture || found.picture;
+    found.lastAt = now;
+    found.logins = (found.logins || 0) + 1;
+  } else {
+    doc.users.push({
+      sub: payload.sub,
+      name: payload.name || '',
+      email: payload.email || '',
+      picture: payload.picture || '',
+      firstAt: now,
+      lastAt: now,
+      logins: 1,
+    });
+  }
+  return writeUsers(doc);
+}
+
+// ---------------------------------------------------------------- app config
+// Years, subjects and the subject-screen buttons live in their own document.
+// When it is missing or empty the app keeps the list it already has.
+
+const CONFIG_PATH = 'config/daftar-config.json';
+const ROUTES = ['solve', 'summary', 'practice', 'chat', 'home'];
+
+let configCache = { at: 0, cfg: null };
+
+function cleanId(raw, fallback) {
+  const id = String(raw || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+  return id || fallback;
+}
+
+function sanitizeConfig(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const out = { v: 1, updated: new Date().toISOString(), years: [], subjects: [], tools: [] };
+
+  const years = Array.isArray(src.years) ? src.years.slice(0, 12) : [];
+  years.forEach((y, i) => {
+    const name = String((y && y.name) || '').trim().slice(0, 40);
+    if (!name) return;
+    out.years.push({ id: cleanId(y && y.id, 'y' + (i + 1) + Math.random().toString(36).slice(2, 5)), name });
+  });
+  const yearIds = out.years.map((y) => y.id);
+
+  const subjects = Array.isArray(src.subjects) ? src.subjects.slice(0, 60) : [];
+  subjects.forEach((sub, i) => {
+    const name = String((sub && sub.name) || '').trim().slice(0, 60);
+    if (!name) return;
+    const want = String((sub && sub.yearId) || '');
+    out.subjects.push({
+      id: cleanId(sub && sub.id, 's' + (i + 1) + Math.random().toString(36).slice(2, 5)),
+      name,
+      yearId: yearIds.indexOf(want) > -1 ? want : yearIds[0] || '',
+    });
+  });
+
+  const tools = Array.isArray(src.tools) ? src.tools.slice(0, 8) : [];
+  tools.forEach((t, i) => {
+    const label = String((t && t.label) || '').trim().slice(0, 30);
+    if (!label) return;
+    out.tools.push({
+      id: cleanId(t && t.id, 't' + (i + 1) + Math.random().toString(36).slice(2, 5)),
+      label,
+      sub: String((t && t.sub) || '').trim().slice(0, 30),
+      goto: ROUTES.indexOf(String((t && t.goto) || '')) > -1 ? String(t.goto) : 'solve',
+    });
+  });
+
+  return out;
+}
+
+async function readConfig() {
+  if (configCache.at && Date.now() - configCache.at < 20000) return configCache.cfg;
+  const raw = await blobReadText(CONFIG_PATH, 6000);
+  let cfg = null;
+  if (raw) {
+    try {
+      const j = JSON.parse(raw);
+      if (j && Array.isArray(j.subjects)) cfg = j;
+    } catch (e) { /* corrupt: fall back to the page's own list */ }
+  }
+  configCache = { at: Date.now(), cfg };
+  return cfg;
+}
+
+async function writeConfig(cfg) {
+  await blobWriteText(CONFIG_PATH, JSON.stringify(cfg));
+  configCache = { at: Date.now(), cfg };
+  return cfg;
 }
 
 // ---------------------------------------------------------------- notes for the chat
@@ -438,24 +623,94 @@ module.exports = async function handler(req, res) {
     try {
       const doc = await readDocCached(20000);
       const want = String(url.searchParams.get('subject') || '').trim();
+      const wantId = String(url.searchParams.get('subjectId') || '').trim();
+      const matches = (n) => {
+        if (wantId && String(n.subjectId || '') === wantId) return true;
+        if (want && String(n.subject || 'عام') === want) return true;
+        return false;
+      };
       const counts = {};
+      const countsById = {};
       for (const n of doc.notes) {
         const key = String(n.subject || 'عام');
         counts[key] = (counts[key] || 0) + 1;
+        if (n.subjectId) countsById[n.subjectId] = (countsById[n.subjectId] || 0) + 1;
       }
       const notes = doc.notes
-        .filter((n) => !want || String(n.subject || 'عام') === want)
+        .filter((n) => (!want && !wantId ? true : matches(n)))
         .map((n) => ({
           title: n.title || 'مذكرة',
           subject: String(n.subject || 'عام'),
+          subjectId: n.subjectId || '',
           chars: String(n.text || '').length,
           excerpt: String(n.text || '').replace(/\s+/g, ' ').trim().slice(0, 160),
           at: n.at || null,
         }));
-      return json(res, 200, { ok: true, subject: want || null, counts, total: doc.notes.length, notes });
+      return json(res, 200, { ok: true, subject: want || null, subjectId: wantId || null, counts, countsById, total: doc.notes.length, notes });
     } catch (e) {
       console.error('public notes failed: ' + (e && e.message));
       return json(res, 200, { ok: false, counts: {}, total: 0, notes: [] });
+    }
+  }
+
+  // Public: who is signed in, and what the page needs to draw the button.
+  if (action === 'me') {
+    const sub = userSubFromRequest(req);
+    let user = null;
+    if (sub) {
+      user = { name: '', email: '', picture: '' };
+      try {
+        const doc = await readUsers();
+        const u = doc.users.find((x) => x.sub === sub);
+        if (u) user = { name: u.name || '', email: u.email || '', picture: u.picture || '' };
+      } catch (e) { /* keep the session even if the list is unreadable */ }
+    }
+    return json(res, 200, {
+      ok: true,
+      user,
+      googleClientId: GOOGLE_CLIENT_ID || null,
+      googleReady: Boolean(GOOGLE_CLIENT_ID && sessionSecret()),
+    });
+  }
+
+  // Public: exchange a Google ID token for a session and record the account.
+  if (action === 'auth') {
+    if (method !== 'POST') return json(res, 405, { error: 'method' });
+    if (!GOOGLE_CLIENT_ID) return json(res, 400, { error: 'google_not_configured' });
+    if (!sessionSecret()) return json(res, 500, { error: 'no_secret' });
+    const ip = clientIp(req);
+    if (!loginAllowed(ip)) return json(res, 429, { error: 'too_many' });
+    const body = await readBody(req);
+    if (!body || typeof body.credential !== 'string') return json(res, 400, { error: 'bad_request' });
+    let payload;
+    try {
+      payload = await verifyGoogleIdToken(body.credential);
+    } catch (e) {
+      console.error('google auth failed: ' + e.message);
+      return json(res, 401, { error: 'bad_token', detail: e.message });
+    }
+    try {
+      await recordUser(payload);
+    } catch (e) {
+      console.error('could not record the user: ' + e.message);
+    }
+    res.setHeader('set-cookie', USER_COOKIE + '=' + userCookieValue(payload.sub) + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + COOKIE_MAX_AGE);
+    return json(res, 200, { ok: true, user: { name: payload.name || '', email: payload.email || '', picture: payload.picture || '' } });
+  }
+
+  if (action === 'user-logout') {
+    res.setHeader('set-cookie', USER_COOKIE + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+    return json(res, 200, { ok: true });
+  }
+
+  // Public: years, subjects and the subject-screen buttons.
+  if (action === 'config') {
+    try {
+      const cfg = await readConfig();
+      return json(res, 200, { ok: true, config: cfg });
+    } catch (e) {
+      console.error('public config failed: ' + (e && e.message));
+      return json(res, 200, { ok: false, config: null });
     }
   }
 
@@ -466,7 +721,7 @@ module.exports = async function handler(req, res) {
       const doc = await readDoc();
       return json(res, 200, {
         ok: true,
-        notes: doc.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), chars: String(n.text || '').length, at: n.at || null })),
+        notes: doc.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), subjectId: n.subjectId || '', chars: String(n.text || '').length, at: n.at || null })),
         total: totalChars(doc.notes),
       });
     }
@@ -478,6 +733,7 @@ module.exports = async function handler(req, res) {
       const text = String(body.text || '').trim();
       const title = String(body.title || '').trim().slice(0, 120) || 'مذكرة';
       const subject = String(body.subject || '').trim().slice(0, 40) || 'عام';
+      const subjectId = String(body.subjectId || '').trim().slice(0, 24);
       if (text.length < 20) return json(res, 400, { error: 'empty_text' });
       if (text.length > MAX_NOTE_CHARS) return json(res, 413, { error: 'too_big' });
       const doc = await readDoc();
@@ -486,15 +742,38 @@ module.exports = async function handler(req, res) {
       const others = doc.notes.filter((n) => n !== existing);
       const nextTotal = totalChars(others) + text.length;
       if (nextTotal > MAX_TOTAL_CHARS) return json(res, 413, { error: 'too_large_total' });
-      const note = { id: existing ? existing.id : newId(), title, subject, text, at: new Date().toISOString() };
+      const note = { id: existing ? existing.id : newId(), title, subject, subjectId, text, at: new Date().toISOString() };
       const notes = existing ? doc.notes.map((n) => (n.id === existing.id ? note : n)) : doc.notes.concat([note]);
       const saved = await writeDoc({ notes });
       return json(res, 200, {
         ok: true,
         id: note.id,
-        notes: saved.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), chars: String(n.text || '').length, at: n.at || null })),
+        notes: saved.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), subjectId: n.subjectId || '', chars: String(n.text || '').length, at: n.at || null })),
         total: totalChars(saved.notes),
       });
+    }
+
+    if (action === 'users') {
+      try {
+        const doc = await readUsers();
+        const users = doc.users
+          .slice()
+          .sort((a, b) => String(b.firstAt || '').localeCompare(String(a.firstAt || '')))
+          .map((u) => ({ name: u.name || '', email: u.email || '', firstAt: u.firstAt || null, lastAt: u.lastAt || null, logins: u.logins || 0 }));
+        return json(res, 200, { ok: true, total: users.length, users });
+      } catch (e) {
+        return json(res, 200, { ok: false, total: 0, users: [], error: 'storage' });
+      }
+    }
+
+    if (action === 'config-save') {
+      if (method !== 'POST') return json(res, 405, { error: 'method' });
+      const body = await readBody(req);
+      if (!body) return json(res, 400, { error: 'bad_request' });
+      const cfg = sanitizeConfig(body.config || body);
+      if (!cfg.years.length && !cfg.subjects.length) return json(res, 400, { error: 'empty_config' });
+      const saved = await writeConfig(cfg);
+      return json(res, 200, { ok: true, config: saved });
     }
 
     if (action === 'delete') {
@@ -507,7 +786,7 @@ module.exports = async function handler(req, res) {
       const saved = await writeDoc({ notes });
       return json(res, 200, {
         ok: true,
-        notes: saved.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), chars: String(n.text || '').length, at: n.at || null })),
+        notes: saved.notes.map((n) => ({ id: n.id, title: n.title, subject: String(n.subject || 'عام'), subjectId: n.subjectId || '', chars: String(n.text || '').length, at: n.at || null })),
         total: totalChars(saved.notes),
       });
     }
