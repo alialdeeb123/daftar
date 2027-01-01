@@ -105,22 +105,34 @@ function loginAllowed(ip) {
 // ---------------------------------------------------------------- blob store
 // Vercel Blob over plain fetch: no SDK, no package.json, no build step.
 
-const RW_TOKEN = (process.env.BLOB_READ_WRITE_TOKEN || '').trim();
-const STORE_ENV = (process.env.BLOB_STORE_ID || '').trim();
-const OIDC_TOKEN = (process.env.VERCEL_OIDC_TOKEN || '').trim();
+function cleanSecret(v) {
+  return String(v || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
+const RW_TOKEN = cleanSecret(process.env.BLOB_READ_WRITE_TOKEN);
+const STORE_ENV = cleanSecret(process.env.BLOB_STORE_ID);
+const OIDC_TOKEN = cleanSecret(process.env.VERCEL_OIDC_TOKEN);
 
 function storeFromToken(t) {
-  const p = String(t || '').split('_');
-  return p.length >= 4 ? p[3] : '';
+  const m = /^vercel_blob_rw_([A-Za-z0-9]+)_[A-Za-z0-9]+$/.exec(String(t || ''));
+  return m ? m[1] : '';
+}
+
+// Every credential the deployment has, best first. A hand-copied read-write
+// token that is malformed or stale must not hide a working store connection.
+function blobAuths() {
+  const list = [];
+  if (RW_TOKEN) {
+    const storeId = storeFromToken(RW_TOKEN);
+    if (storeId) list.push({ token: RW_TOKEN, storeId, kind: 'rw' });
+  }
+  if (OIDC_TOKEN && STORE_ENV) list.push({ token: OIDC_TOKEN, storeId: STORE_ENV, kind: 'oidc' });
+  return list;
 }
 
 function blobAuth() {
-  if (RW_TOKEN) {
-    const storeId = storeFromToken(RW_TOKEN);
-    if (storeId) return { token: RW_TOKEN, storeId };
-  }
-  if (OIDC_TOKEN && STORE_ENV) return { token: OIDC_TOKEN, storeId: STORE_ENV };
-  return null;
+  const list = blobAuths();
+  return list.length ? list[0] : null;
 }
 
 let accessMode = null; // 'private' | 'public', discovered on first use
@@ -130,32 +142,48 @@ function blobUrl(storeId, access, pathname) {
 }
 
 async function blobReadText(pathname, ms) {
-  const a = blobAuth();
-  if (!a) { const e = new Error('storage_not_configured'); e.code = 'storage_not_configured'; throw e; }
-  const modes = accessMode ? [accessMode] : ['private', 'public'];
-  let last = null;
-  for (const mode of modes) {
-    const url = blobUrl(a.storeId, mode, pathname) + (mode === 'private' ? '?cache=0' : '?t=' + Date.now());
-    try {
-      const r = await fetch(url, {
-        headers: { authorization: 'Bearer ' + a.token },
-        signal: AbortSignal.timeout(ms || 6000),
-      });
-      if (r.status === 404) { last = new Error('not_found'); continue; }
-      if (!r.ok) { last = new Error('blob_read_' + r.status); continue; }
-      accessMode = mode;
-      return await r.text();
-    } catch (e) { last = e; }
+  const auths = blobAuths();
+  if (!auths.length) {
+    const e = new Error('storage_not_configured');
+    e.code = 'storage_not_configured';
+    throw e;
   }
-  if (last && last.message === 'not_found') return null;
-  throw last || new Error('blob_read_failed');
+  const modes = accessMode ? [accessMode] : ['private', 'public'];
+  const problems = [];
+  for (const a of auths) {
+    for (const mode of modes) {
+      const url = blobUrl(a.storeId, mode, pathname) + (mode === 'private' ? '?cache=0' : '?t=' + Date.now());
+      try {
+        const r = await fetch(url, {
+          headers: { authorization: 'Bearer ' + a.token },
+          signal: AbortSignal.timeout(ms || 6000),
+        });
+        if (r.status === 404) { problems.push('404'); continue; }
+        if (!r.ok) { problems.push(a.kind + ':' + r.status); continue; }
+        accessMode = mode;
+        return await r.text();
+      } catch (e) {
+        problems.push(a.kind + ':net');
+      }
+    }
+  }
+  if (problems.every((x) => x === '404')) return null;
+  const e = new Error('blob_read:' + problems.join(','));
+  e.code = 'blob_read_failed';
+  throw e;
 }
 
 async function blobWriteText(pathname, text) {
-  const a = blobAuth();
-  if (!a) { const e = new Error('storage_not_configured'); e.code = 'storage_not_configured'; throw e; }
+  const auths = blobAuths();
+  if (!auths.length) {
+    const e = new Error('storage_not_configured');
+    e.code = 'storage_not_configured';
+    throw e;
+  }
   const modes = accessMode ? [accessMode] : ['private', 'public'];
+  const problems = [];
   let last = null;
+  for (const a of auths) {
   for (const mode of modes) {
     const url = 'https://vercel.com/api/blob/?pathname=' + encodeURIComponent(pathname);
     try {
@@ -178,10 +206,17 @@ async function blobWriteText(pathname, text) {
       });
       const body = await r.text();
       if (r.ok) { accessMode = mode; return true; }
+      problems.push(a.kind + ':' + r.status);
       last = new Error('blob_write_' + r.status + ':' + body.slice(0, 160));
-    } catch (e) { last = e; }
+    } catch (e) {
+      problems.push(a.kind + ':net');
+      last = e;
+    }
   }
-  throw last || new Error('blob_write_failed');
+  }
+  const err = last || new Error('blob_write_failed');
+  err.message = 'blob_write:' + problems.join(',') + ' ' + (last ? last.message : '');
+  throw err;
 }
 
 // ---------------------------------------------------------------- notes document
@@ -649,7 +684,7 @@ module.exports = async function handler(req, res) {
       return json(res, 200, { ok: true, subject: want || null, subjectId: wantId || null, counts, countsById, total: doc.notes.length, notes });
     } catch (e) {
       console.error('public notes failed: ' + (e && e.message));
-      return json(res, 200, { ok: false, counts: {}, total: 0, notes: [] });
+      return json(res, 200, { ok: false, counts: {}, total: 0, notes: [], why: String((e && e.message) || 'error').slice(0, 90) });
     }
   }
 
@@ -710,7 +745,7 @@ module.exports = async function handler(req, res) {
       return json(res, 200, { ok: true, config: cfg });
     } catch (e) {
       console.error('public config failed: ' + (e && e.message));
-      return json(res, 200, { ok: false, config: null });
+      return json(res, 200, { ok: false, config: null, why: String((e && e.message) || 'error').slice(0, 90) });
     }
   }
 
