@@ -666,6 +666,53 @@ svg{display:block}
     </div>
   </section>
 
+  <!-- ============================= SUBJECT ============================= -->
+  <section class="screen" id="s-subject" data-route="subject">
+    <div class="pagetop">
+      <button class="icon-btn ghost" data-goto="home" aria-label="رجوع">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <div class="t">
+        <b id="subjTitle">اقتصاد جزئي</b>
+        <span>سنة تانية • مذكرات المادة والأسئلة</span>
+      </div>
+      <span class="pill" id="subjCount">٠ مذكرة</span>
+    </div>
+
+    <div class="scroll">
+      <div class="card" style="padding:14px;margin-bottom:12px">
+        <div class="st">مذكرات المادة</div>
+        <div id="subjNotes"></div>
+        <p class="note" id="subjEmpty" hidden>لسه مفيش مذكرات للمادة دي. ارفعها من صفحة التحكم وهتظهر هنا.</p>
+      </div>
+
+      <div class="card" style="padding:14px;margin-bottom:12px">
+        <div class="st">اسأل في المادة دي</div>
+        <p class="lede" style="margin:0 0 10px">الشات بيجاوب من مذكرات المادة دي الأول، ولو ملقاش فيها حاجة يشرح من العام.</p>
+        <button class="btn primary wide" id="subjAsk">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.5a2 2 0 0 1-2 2H9l-5 3.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/></svg>
+          <span id="subjAskLabel">اسأل في اقتصاد جزئي</span>
+        </button>
+      </div>
+
+      <div class="sec-head"><h2>أدوات المادة</h2></div>
+      <div class="subjects" id="subjTools">
+        <button class="subject" data-goto="solve">
+          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h10M4 19h7"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></span>
+          <span class="t"><b>حل مسائل</b><span>خطوة بخطوة</span></span>
+        </button>
+        <button class="subject" data-goto="summary">
+          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 12h8"/></svg></span>
+          <span class="t"><b>ملخصات</b><span>من مذكراتك</span></span>
+        </button>
+        <button class="subject" data-goto="practice">
+          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>
+          <span class="t"><b>تمارين</b><span>على المنهج</span></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================= CHAT ============================= -->
   <section class="screen has-composer" id="s-chat" data-route="chat">
     <div class="pagetop chat-top">
@@ -1041,7 +1088,7 @@ svg{display:block}
 <script>
 /* ============ DAFTAR prototype — routing & interactions ============ */
 (function () {
-  var ROUTES = ['home', 'chat', 'solve', 'summary', 'practice'];
+  var ROUTES = ['home', 'chat', 'solve', 'summary', 'practice', 'subject'];
   var screens = {};
   ROUTES.forEach(function (r) { screens[r] = document.getElementById('s-' + r); });
   var navButtons = Array.prototype.slice.call(document.querySelectorAll('#nav button'));
@@ -1057,7 +1104,7 @@ svg{display:block}
       screens[name].classList.toggle('is-active', name === r);
     });
     navButtons.forEach(function (b) {
-      b.classList.toggle('on', b.getAttribute('data-goto') === r);
+      b.classList.toggle('on', b.getAttribute('data-goto') === (r === 'subject' ? 'home' : r));
     });
     var sc = screens[r].querySelector('.scroll');
     if (sc) sc.scrollTop = 0;
@@ -1152,6 +1199,7 @@ svg{display:block}
   var sendBtn = screen.querySelector('.composer .box .send');
   var quick = Array.prototype.slice.call(screen.querySelectorAll('.quickrow button'));
   var demoCleared = false;
+  var currentSubject = 'اقتصاد جزئي';
   var busy = false;
 
   var SRC_ICON =
@@ -1193,7 +1241,7 @@ svg{display:block}
     thread.innerHTML = '';
     bubble(
       'msg in',
-      'أهلاً يا علي. أنا معاك في <b>اقتصاد جزئي</b>. اسألني في أي حاجة، وأنا هشرحلك خطوة بخطوة.'
+      'أهلاً يا علي. أنا معاك في <b>' + esc(currentSubject) + '</b>. اسألني في أي حاجة، وأنا هشرحلك خطوة بخطوة.'
     );
   }
 
@@ -1210,7 +1258,7 @@ svg{display:block}
     fetch('./api/ask', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question: q, subject: 'اقتصاد جزئي' }),
+      body: JSON.stringify({ question: q, subject: currentSubject }),
     })
       .then(function (r) {
         return r.json().then(function (j) {
@@ -1257,6 +1305,159 @@ svg{display:block}
       ask(b.textContent);
     });
   });
+
+  /* The subject screen calls this so the question carries the right subject. */
+  window.daftarSetSubject = function (name) {
+    name = String(name || '').trim();
+    if (!name || name === currentSubject) return;
+    currentSubject = name;
+    var head = screen.querySelector('.chat-top .t b');
+    if (head) {
+      var chev = head.querySelector('svg');
+      head.textContent = name;
+      if (chev) {
+        head.appendChild(document.createTextNode(' '));
+        head.appendChild(chev);
+      }
+    }
+    var ph = screen.querySelector('.composer .box input');
+    if (ph) ph.setAttribute('placeholder', 'اكتب سؤالك في ' + name + '...');
+    thread.innerHTML = '';
+    demoCleared = true;
+    bubble('msg in', 'أهلاً يا علي. أنا معاك في <b>' + esc(name) + '</b>. اسألني في أي حاجة، وأنا هشرحلك خطوة بخطوة.');
+  };
+})();
+</script>
+
+<!-- ============ subject screens + notes ============ -->
+<script>
+(function () {
+  var wrap = document.getElementById('subjects');
+  var title = document.getElementById('subjTitle');
+  var countPill = document.getElementById('subjCount');
+  var listBox = document.getElementById('subjNotes');
+  var empty = document.getElementById('subjEmpty');
+  var askLabel = document.getElementById('subjAskLabel');
+  var askBtn = document.getElementById('subjAsk');
+  var current = 'اقتصاد جزئي';
+  var loadedFor = null;
+
+  function ar(n) {
+    return String(n).replace(/[0-9]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'[+d]; });
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function countLabel(n) {
+    if (!n) return 'مفيش مذكرات لسه';
+    if (n === 1) return 'مذكرة واحدة';
+    if (n === 2) return 'مذكرتين';
+    if (n <= 10) return ar(n) + ' مذكرات';
+    return ar(n) + ' مذكرة';
+  }
+
+  function setCount(n) {
+    countPill.textContent = countLabel(n);
+    countPill.className = 'pill' + (n ? '' : ' amber');
+  }
+
+  function renderNotes(notes) {
+    listBox.innerHTML = '';
+    if (!notes || !notes.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+    notes.forEach(function (n, i) {
+      var row = document.createElement('div');
+      row.style.cssText = 'padding:10px 0' + (i ? ';border-top:1px solid var(--line-2)' : '');
+      var t = document.createElement('div');
+      t.className = 'st';
+      t.style.marginBottom = '2px';
+      t.textContent = n.title || 'مذكرة';
+      var x = document.createElement('div');
+      x.className = 'note';
+      x.style.margin = '0';
+      x.textContent = (n.excerpt || '') + (n.excerpt ? '…' : '');
+      row.appendChild(t);
+      row.appendChild(x);
+      listBox.appendChild(row);
+    });
+  }
+
+  function paintHomeCounts(counts) {
+    if (!wrap || !counts) return;
+    Array.prototype.slice.call(wrap.querySelectorAll('.subject')).forEach(function (btn) {
+      var nameEl = btn.querySelector('.t b');
+      var subEl = btn.querySelector('.t span');
+      if (!nameEl || !subEl) return;
+      var name = nameEl.textContent.trim();
+      var n = counts[name] || 0;
+      subEl.textContent = countLabel(n);
+    });
+  }
+
+  function load(subject) {
+    loadedFor = subject;
+    setCount(0);
+    empty.hidden = true;
+    listBox.innerHTML = '<div class="note" style="margin:0">بنجيب المذكرات…</div>';
+    fetch('./api/admin?action=notes&subject=' + encodeURIComponent(subject))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (loadedFor !== subject) return;
+        var notes = (j && j.notes) || [];
+        setCount(notes.length);
+        renderNotes(notes);
+        if (j && j.counts) paintHomeCounts(j.counts);
+      })
+      .catch(function () {
+        if (loadedFor !== subject) return;
+        listBox.innerHTML = '';
+        empty.hidden = false;
+      });
+  }
+
+  function open(subject) {
+    current = subject;
+    title.textContent = subject;
+    askLabel.textContent = 'اسأل في ' + subject;
+    if (location.hash.replace('#', '') === 'subject') {
+      if (window.daftarSetSubject) window.daftarSetSubject(subject);
+      load(subject);
+    } else {
+      location.hash = 'subject';
+    }
+  }
+
+  if (wrap) {
+    wrap.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('.subject') : null;
+      if (!btn || !wrap.contains(btn)) return;
+      var nameEl = btn.querySelector('.t b');
+      var name = nameEl ? nameEl.textContent.trim() : '';
+      if (name) open(name);
+    });
+  }
+
+  if (askBtn) {
+    askBtn.addEventListener('click', function () {
+      if (window.daftarSetSubject) window.daftarSetSubject(current);
+      location.hash = 'chat';
+    });
+  }
+
+  window.addEventListener('hashchange', function () {
+    if (location.hash.replace('#', '') === 'subject') load(current);
+  });
+
+  fetch('./api/admin?action=notes')
+    .then(function (r) { return r.json(); })
+    .then(function (j) { paintHomeCounts(j && j.counts); })
+    .catch(function () {});
 })();
 </script>
 </body>
