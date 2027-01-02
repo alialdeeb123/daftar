@@ -195,7 +195,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   width:34px;height:34px;border-radius:11px;flex:none;
   display:grid;place-items:center;background:var(--teal-soft-2);color:var(--teal);
 }
-.subject .t{min-width:0}
+.subject .t{min-width:0;flex:1}
 .subject .t b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:12.5px;font-weight:800;line-height:1.3;overflow:hidden}
 .subject .t span{display:block;font-size:10.5px;color:var(--ink-3);font-weight:600}
 .subject.on{border-color:var(--teal);background:var(--teal-soft-2);box-shadow:0 0 0 3px rgba(11,107,95,.08)}
@@ -501,6 +501,13 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .exam-strip .pbar .bar{margin-top:0;height:6px}
 .exam-strip .pbar .lbl{display:flex;justify-content:space-between;font-size:10.5px;font-weight:800;color:var(--ink-3);margin-bottom:5px}
 .exam-strip .pbar .lbl b{color:var(--teal)}
+.subject .exam{display:block;font-size:10.5px;font-weight:700;color:var(--ink-3);margin-top:3px;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.exam-sheet .exrow{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line-2)}
+.exam-sheet .exrow:last-child{border-bottom:0}
+.exam-sheet .exrow .n{flex:1;min-width:0}
+.exam-sheet .exrow .n b{display:block;font-size:13.5px;font-weight:800;color:var(--ink);line-height:1.45}
+.exam-sheet .exrow .n span{display:block;font-size:11.5px;font-weight:600;color:var(--ink-3);margin-top:3px}
+.exam-sheet .exrow.past{opacity:.5}
 .timer{
   display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:800;
   background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 9px;color:var(--ink-2);
@@ -775,6 +782,28 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
         <span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></span>
       </div>
 
+      <div class="cont" id="examAll" role="button" tabindex="0" aria-label="جدول الامتحانات">
+        <div class="thumb" style="background:var(--amber-soft);color:#A96C13">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/><path d="M8 15h3M8 18h6"/></svg>
+        </div>
+        <div class="b">
+          <b>جدول الامتحانات</b>
+          <span>كل مواد الفرقة الأولى بمواعيدها</span>
+        </div>
+        <span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></span>
+      </div>
+
+      <div class="cont" id="installRow" role="button" tabindex="0" hidden>
+        <div class="thumb" style="background:var(--teal-soft);color:var(--teal)">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
+        </div>
+        <div class="b">
+          <b>ثبّت دفتر على شاشتك</b>
+          <span id="installSub">أيقونة على شاشتك تفتحها من غير ما تدوّر على الرابط</span>
+        </div>
+        <span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></span>
+      </div>
+
       <div class="sec-head" id="contHead" hidden>
         <h2>كمّل من حيث ما وقفت</h2>
       </div>
@@ -1039,7 +1068,95 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       <button class="sheet-row plain" id="sheetCancel" type="button">إلغاء</button>
     </div>
   </div>
+
+  <!-- ============ the whole exam schedule, in one sheet ============ -->
+  <div class="sheet-wrap" id="examSheet" hidden>
+    <div class="sheet exam-sheet" role="dialog" aria-modal="true" aria-label="جدول الامتحانات">
+      <div class="sheet-grip"></div>
+      <div class="sheet-id" style="border-bottom:0;padding-bottom:8px">
+        <div class="av" style="background:var(--amber-soft);color:#A96C13">ج</div>
+        <div>
+          <b>جدول الامتحانات</b>
+          <span id="exYear">الفرقة الأولى — شعبة عامة عربي</span>
+        </div>
+      </div>
+      <div id="exList"></div>
+      <p class="sheet-note" id="exNote"></p>
+      <button class="sheet-row plain" id="exClose" type="button">إغلاق</button>
+    </div>
+  </div>
 </div>
+
+<script>
+/* ================================================================
+   جدول امتحانات الفرقة الأولى — شعبة عامة عربي
+   ده المصدر الوحيد للتواريخ والأوقات في الصفحة كلها.
+   لو الكلية عدّلت حاجة: عدّل هنا وبس.
+     start / end : وقت الامتحان الواحد (بيظهر في كل الشاشات من هنا)
+     subjects    : مادة + يوم الامتحان (YYYY-MM-DD) + اسمها الرسمي في الجدول
+   ================================================================ */
+(function () {
+  var AR = '٠١٢٣٤٥٦٧٨٩';
+  function ar(n) { return String(n).replace(/[0-9]/g, function (d) { return AR[+d]; }); }
+  var DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+  var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+  var DATA = {
+    year: 'الفرقة الأولى — شعبة عامة عربي',
+    // الكلية قالت ١ – ٤ العصر لكل المواد (هو أكّدها بنفسه ٢ يناير). غيّر السطرين
+    // دول بس لو الوقت اتغيّر، وكل الشاشات هتتغيّر معاهم.
+    start: '13:00',
+    end: '16:00',
+    subjects: [
+      { subject: 'رياضيات الأعمال', official: 'رياضيات الأعمال', date: '2026-12-19' },
+      { subject: 'ادارة أعمال', official: 'أصول إدارة الأعمال', date: '2026-12-23' },
+      { subject: 'اساسيات الحاسب', official: 'أساسيات علم الحاسب', date: '2026-12-29' },
+      { subject: 'سلوك تنظيمي', official: 'سلوك تنظيمي', date: '2027-01-03' },
+      { subject: 'اقتصاد جزئي', official: 'اقتصاد جزئي', date: '2027-01-09' },
+      { subject: 'مبادي المحاسبة', official: 'أصول محاسبة (١)', date: '2027-01-13' }
+    ]
+  };
+
+  // Egypt is UTC+2 in December and January, where every exam on this list sits.
+  function at(e) { return e.date + 'T' + DATA.start + ':00+02:00'; }
+  function when(e) { return new Date(at(e)); }
+  function dayText(e) {
+    var d = when(e);
+    return DAYS[d.getDay()] + ' ' + ar(d.getDate()) + ' ' + MONTHS[d.getMonth()];
+  }
+  function timeText() {
+    var s = +DATA.start.split(':')[0], e = +DATA.end.split(':')[0];
+    var part = e < 12 ? 'الصبح' : e < 17 ? 'العصر' : 'بالليل';
+    return ar(s % 12 || 12) + ' – ' + ar(e % 12 || 12) + ' ' + part;
+  }
+  // The subject cards are half a phone wide, so the day and the time sit on
+  // separate lines there instead of wrapping wherever they run out of room.
+  function dateText(e) {
+    var d = when(e);
+    return ar(d.getDate()) + ' ' + MONTHS[d.getMonth()];
+  }
+  function daysLeft(e) {
+    var now = new Date(), d = when(e);
+    var a = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((a - b) / 86400000);
+  }
+  function all() {
+    return DATA.subjects.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  }
+  function forSubject(name) {
+    for (var i = 0; i < DATA.subjects.length; i++) if (DATA.subjects[i].subject === name) return DATA.subjects[i];
+    return null;
+  }
+  function next() {
+    var list = all();
+    for (var i = 0; i < list.length; i++) if (daysLeft(list[i]) >= 0) return list[i];
+    return null;
+  }
+  window.DAFTAR_EXAMS = DATA;
+  window.daftarExam = { all: all, next: next, forSubject: forSubject, daysLeft: daysLeft, dayText: dayText, dateText: dateText, timeText: timeText, at: at };
+})();
+</script>
 
 <script>
 /* ============ DAFTAR prototype — routing & interactions ============ */
@@ -1388,6 +1505,17 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       sub.textContent = countLabel(counts[s.name] || countsById[s.id] || 0);
       t.appendChild(nm);
       t.appendChild(sub);
+      var ex = window.daftarExam && window.daftarExam.forSubject(s.name);
+      if (ex) {
+        var exDay = document.createElement('span');
+        exDay.className = 'exam';
+        exDay.textContent = window.daftarExam.dateText(ex);
+        var exTime = document.createElement('span');
+        exTime.className = 'exam';
+        exTime.textContent = window.daftarExam.timeText();
+        t.appendChild(exDay);
+        t.appendChild(exTime);
+      }
       b.appendChild(ic);
       b.appendChild(t);
       wrap.appendChild(b);
@@ -1666,7 +1794,9 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
   // The exams that are actually known for this student. A card only appears
   // while the date is still ahead, and it is hidden the day after.
-  var EXAMS = [{ subject: 'اقتصاد جزئي', at: '2027-01-09T13:00:00+02:00', time: '١–٤ بعد الضهر' }];
+  var EXAMS = (window.daftarExam ? window.daftarExam.all() : []).map(function (e) {
+    return { subject: e.subject, date: e.date, official: e.official, at: window.daftarExam.at(e), time: window.daftarExam.timeText() };
+  });
 
   function daysUntil(iso) {
     var d = new Date(iso);
@@ -1715,7 +1845,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
         card.hidden = false;
         var dt = new Date(exam.at);
         $('examDays').textContent = left === 0 ? 'النهاردة' : left === 1 ? 'باقي يوم' : 'فاضل ' + ar(left) + ' أيام';
-        $('examTitle').textContent = exam.subject + ' • ' + AR_DAYS[dt.getDay()] + ' ' + ar(dt.getDate()) + ' ' + AR_MONTHS[dt.getMonth()];
+        $('examTitle').textContent = exam.subject + ' • ' + (window.daftarExam ? window.daftarExam.dayText(exam) : AR_DAYS[dt.getDay()] + ' ' + ar(dt.getDate()) + ' ' + AR_MONTHS[dt.getMonth()]);
         var qs = quizzesFor(exam.subject);
         var best = 0;
         qs.forEach(function (q) { var r = q.total ? q.score / q.total : 0; if (r > best) best = r; });
@@ -2489,6 +2619,54 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     setTimeout(function () { w.hidden = true; }, 200);
   }
 
+  /* ---------------- the exam schedule sheet ---------------- */
+  function examSheetFill() {
+    var box = $('exList'), yr = $('exYear'), note = $('exNote');
+    var api = window.daftarExam;
+    if (!box || !api) return;
+    if (yr) yr.textContent = (window.DAFTAR_EXAMS && window.DAFTAR_EXAMS.year) || '';
+    if (note) note.textContent = 'كل الامتحانات ' + api.timeText() + '. الجدول من الكلية، ولو فيه تعديل قولنا.';
+    box.innerHTML = '';
+    var nx = api.next();
+    api.all().forEach(function (e) {
+      var row = document.createElement('div');
+      row.className = 'exrow' + (api.daysLeft(e) < 0 ? ' past' : '');
+      var n = document.createElement('div');
+      n.className = 'n';
+      var b = document.createElement('b');
+      b.textContent = e.official || e.subject;
+      var sp = document.createElement('span');
+      sp.textContent = api.dayText(e) + ' • ' + api.timeText();
+      n.appendChild(b);
+      n.appendChild(sp);
+      row.appendChild(n);
+      if (nx && nx.subject === e.subject && nx.date === e.date) {
+        var pill = document.createElement('span');
+        pill.className = 'pill amber';
+        pill.textContent = 'الجاي';
+        row.appendChild(pill);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  function examSheetOpen() {
+    var w = $('examSheet');
+    if (!w) return false;
+    hideSalawat();
+    examSheetFill();
+    w.hidden = false;
+    requestAnimationFrame(function () { w.classList.add('on'); });
+    return true;
+  }
+
+  function examSheetClose() {
+    var w = $('examSheet');
+    if (!w || w.hidden) return;
+    w.classList.remove('on');
+    setTimeout(function () { w.hidden = true; }, 200);
+  }
+
   function currentWhere() {
     var r = (location.hash || '').replace('#', '') || 'home';
     return r;
@@ -2763,8 +2941,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function showSalawat() {
     var gate = $('gate');
     if (gate && !gate.hidden) return false;   // never over the sign-in screen
-    var sheetNow = $('acctSheet');
-    if (sheetNow && !sheetNow.hidden) return false;   // nor over the account sheet
+    if (document.querySelector('.sheet-wrap:not([hidden])')) return false;   // nor over any sheet
     if (splashActive) return false;           // and never over the splash
     if (salawatVisible()) return false;       // one at a time
     if (!salawatEl) {
@@ -2961,6 +3138,83 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     if (fbBtn) fbBtn.addEventListener('click', openFeedback);
     var fbGo = $('fbSend');
     if (fbGo) fbGo.addEventListener('click', sendFeedback);
+    // ---------- installing it on the phone ----------
+    // Chrome and Android fire beforeinstallprompt; Safari never does, so it gets
+    // one written step instead. If the browser never offers it, nothing appears.
+    var installEvent = null;
+    var installed = false;
+    function installedAlready() {
+      if (installed) return true;
+      try {
+        if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+        if (window.navigator.standalone === true) return true;
+      } catch (e) { /* old browser */ }
+      return false;
+    }
+    function isIOS() {
+      var ua = navigator.userAgent || '';
+      if (/iPad|iPhone|iPod/.test(ua)) return true;
+      return /Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+    }
+    function installShow() {
+      var row = $('installRow');
+      if (!row || installedAlready()) return;
+      row.hidden = false;
+    }
+    function installHide() {
+      var row = $('installRow');
+      if (row) row.hidden = true;
+    }
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      installEvent = e;
+      installShow();
+    });
+    window.addEventListener('appinstalled', function () {
+      installEvent = null;
+      installed = true;
+      installHide();
+    });
+    (function () {
+      var row = $('installRow'), sub = $('installSub');
+      if (row) {
+        row.addEventListener('click', function () {
+          if (!installEvent) return;
+          var ev = installEvent;
+          installEvent = null;
+          try { ev.prompt(); } catch (e) { /* already used */ }
+          if (ev.userChoice && ev.userChoice.then) {
+            ev.userChoice.then(function () { installHide(); }, function () { installHide(); });
+          } else {
+            installHide();
+          }
+        });
+        row.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
+        });
+      }
+      // iOS has no install event at all: one written line instead of a button.
+      if (isIOS() && !installedAlready()) {
+        if (sub) sub.textContent = 'من سفاري: زرار المشاركة ← إضافة إلى الشاشة الرئيسية';
+        installShow();
+      }
+      try {
+        var mq = window.matchMedia('(display-mode: standalone)');
+        if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (mq.matches) installHide(); });
+      } catch (e) { /* no matchMedia */ }
+    })();
+
+    var examRow = $('examAll');
+    if (examRow) {
+      examRow.addEventListener('click', examSheetOpen);
+      examRow.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); examSheetOpen(); }
+      });
+    }
+    var examSheetEl = $('examSheet');
+    if (examSheetEl) examSheetEl.addEventListener('click', function (e) { if (e.target === examSheetEl) examSheetClose(); });
+    var exCloseBtn = $('exClose');
+    if (exCloseBtn) exCloseBtn.addEventListener('click', examSheetClose);
     salawatAt = Date.now();
     // Every ~5 minutes, and only while the tab is visible, so time in the
     // background does not build up a reminder.
