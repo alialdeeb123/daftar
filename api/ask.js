@@ -1,13 +1,22 @@
-// Daftar — Vercel serverless endpoint for the chat screen.
-// The page at / posts here; the Gemini key lives only in the Vercel environment
-// (GEMINI_API_KEY) and is never sent to the browser.
+'use strict';
+// Daftar — the app's single serverless endpoint.
 //
-// Contract: POST /api/ask {question, subject, sources?} -> {answer, source, model}
+// The page posts here for everything; the Gemini key lives only in the Vercel
+// environment (GEMINI_API_KEY) and is never sent to the browser.
+//
+// Contract: POST /api/ask {mode, question, subject, sources?}
+//   mode 'ask'        {question, subject, sources?}      -> {answer, source, model}
+//   mode 'example'    {question, subject}                -> {answer, source, model}
+//   mode 'solve'      {question, subject}                -> {title, steps[], mistake, answer, source, model}
+//   mode 'quiz'       {subject, count?, topic?}          -> {questions[], model}
+//   mode 'ocr'        {image: dataURL}                   -> {text, model}
+//   mode 'summarize'  {text, subject}                    -> {title, points[], terms[], tip, model}
+//   mode 'suggest'    {subject}                          -> {suggestions[], model}
 //
 // Notes uploaded through the control page (/api/admin) live in Vercel Blob.
-// If any of them match the question, their excerpts are added to the sources
-// before the model is called. If the notes are missing or the store is not
-// configured, the chat answers exactly as it did before.
+// Every mode that answers from the material reads those notes through
+// notesFor()/notesSpread() in admin.js, so answers stay grounded in the books
+// the student uploaded instead of the model's memory.
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 const KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -18,10 +27,30 @@ const CANDIDATES = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.
 let goodModel = null;
 
 // Vercel's default function limit is short, so the whole request has a hard budget.
-const BUDGET_MS = Number(process.env.ASK_BUDGET_MS || 9000);
+const BUDGET_MS = Number(process.env.ASK_BUDGET_MS || 12000);
+const OCR_BUDGET_MS = Number(process.env.OCR_BUDGET_MS || 25000);
 
-// The control page module also owns the notes lookup. It is required lazily so a
-// problem there can never stop the chat from answering.
+const MODES = ['ask', 'example', 'solve', 'quiz', 'ocr', 'summarize', 'suggest'];
+
+// How much of the key one client can spend. Each entry is a sliding minute.
+const LIMITS = {
+  ask: { n: 20, ms: 60000 },
+  example: { n: 12, ms: 60000 },
+  solve: { n: 12, ms: 60000 },
+  quiz: { n: 6, ms: 60000 },
+  ocr: { n: 6, ms: 60000 },
+  summarize: { n: 10, ms: 60000 },
+  suggest: { n: 8, ms: 60000 },
+};
+// A second, wider guard: a single client cannot burn the key all day.
+const DAY_LIMIT = Number(process.env.ASK_DAY_LIMIT || 250);
+
+const MAX_IMAGE_CHARS = 4000000; // ~3 MB of image, as a base64 data URL
+const MAX_TEXT_CHARS = 14000;
+const MAX_BODY_CHARS = 6000000;
+
+// The control page module also owns the notes lookup and the vision call. It is
+// required lazily so a problem there can never stop the chat from answering.
 let notesModule = null;
 function getNotesModule() {
   if (!notesModule) {
@@ -35,45 +64,148 @@ function getNotesModule() {
   return notesModule;
 }
 
+// ---------------------------------------------------------------- prompts
+
+const STYLE =
+  'أنت مساعد دراسي لطلبة كلية التجارة، جامعة قنا. اللغة: عربي مصري بسيط وواضح. الطالب في سنة تانية. اشرح بجمل قصيرة.';
+
+const GROUND = [
+  'قواعد صارمة:',
+  '1) ما تنسبش إجابتك لمذكرة محاضرة أو لكتاب أو لصفحة إلا لو النص ده مرفق فعلاً مع السؤال في المقتطفات. لو مفيش مقتطفات، قول إن ده شرح عام.',
+  '2) ما تخترعش أرقام أو أسماء مراجع أو صفحات.',
+  '3) لو المقتطفات مفيهاش الإجابة، قول كده صريح واشرح من العام.',
+].join('\n');
+
 function systemPrompt(subject) {
   return [
-    'أنت مساعد دراسي لطلبة كلية التجارة، جامعة قنا. اللغة: عربي مصري بسيط وواضح.',
-    'الطالب في سنة تانية. اشرح بجمل قصيرة، وبمثال من الحياة لو ينفع.',
+    STYLE,
     subject ? `المادة الحالية: ${subject}.` : '',
-    'قواعد صارمة:',
-    '1) ما تنسبش إجابتك لمذكرة محاضرة أو لكتاب أو لصفحة إلا لو النص ده مرفق فعلاً مع السؤال في حقل المصادر. لو مفيش مصادر، قول إن ده شرح عام.',
-    '2) ما تخترعش أرقام أو أسماء مراجع أو صفحات.',
-    '3) لو السؤال مش واضح، اسأل سؤال توضيحي قصير بدل ما تخمن.',
-    '4) لو السؤال خارج مواد التجارة، قول إن ده خارج نطاقك.',
-    '5) لو استخدمت نص من المصادر المرفقة، حط اسم المصدر في حقل "source" زي ما هو مكتوب.',
+    GROUND,
+    '4) لو السؤال مش واضح، اسأل سؤال توضيحي قصير بدل ما تخمن.',
+    '5) لو السؤال خارج مواد التجارة، قول إن ده خارج نطاقك.',
+    '6) لو استخدمت نص من المقتطفات، حط اسم المصدر في حقل "source" زي ما هو مكتوب.',
     'ردّك في صيغة JSON بالشكل ده بالظبط: {"answer": "نص الإجابة", "source": "اسم المصدر أو null"}',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function userPrompt(question, sources) {
-  if (Array.isArray(sources) && sources.length) {
-    const ctx = sources
-      .map((s, i) => `[${i + 1}] ${s.title || 'مصدر'}\n${s.text || ''}`)
-      .join('\n\n');
-    return `المصادر:\n${ctx}\n\nسؤال الطالب: ${question}`;
-  }
-  return `سؤال الطالب: ${question}`;
+function examplePrompt(subject) {
+  return [
+    STYLE,
+    subject ? `المادة الحالية: ${subject}.` : '',
+    'المطلوب: تشرح المفهوم اللي الطالب هيسأل عليه بمثال واحد محدد من الحياة اليومية في مصر (سوق، مواصلات، أكل، موبايل، إيجار، مكسب).',
+    'امشي كده: المثال الأول في سطرين، وبعد كده اربطه بالتعريف اللي في المقتطفات، وفي الآخر سطر واحد يقول ليه المثال ده بيوضح المفهوم.',
+    GROUND,
+    'ردّك في صيغة JSON بالشكل ده بالظبط: {"answer": "نص الشرح", "source": "اسم المصدر أو null"}',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
+
+function solvePrompt(subject) {
+  return [
+    STYLE,
+    subject ? `المادة الحالية: ${subject}.` : '',
+    'إنت بتحل مسألة مع الطالب خطوة بخطوة، زي مدرس خصوصي.',
+    'قواعد:',
+    '1) من ٣ لـ ٦ خطوات. كل خطوة: عنوان قصير في "title"، شرح سطرين بالكتير في "detail"، والقانون أو الحساب في "formula".',
+    '2) لو الطالب كتب حله أو قال إنه طلع رقم غلط، راجع خطواته وحدد الغلطة في "mistake": رقم الخطوة، وإيه اللي عمله، وإيه الصح. لو مفيش حل منه، خلي "mistake" = null.',
+    '3) احسب بنفسك وراجع النتيجة قبل ما تكتبها. ما تخترعش أرقام.',
+    '4) لو المقتطفات فيها القانون أو طريقة الحل، استخدمها وحط اسم المذكرة في "source".',
+    '5) "answer" = النتيجة النهائية في سطر واحد (رقم + وحدة + معنى).',
+    '6) لو المسألة ناقصة بيانات، قول في "mistake" إن فيه بيانات ناقصة وإيه هي، وكمّل بالفرض الواضح.',
+    'ردّك في صيغة JSON بالشكل ده بالظبط:',
+    '{"title":"عنوان قصير للمسألة","steps":[{"title":"...","detail":"...","formula":"..."}],"mistake":null,"answer":"...","source":null}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function quizPrompt(subject, count) {
+  return [
+    STYLE,
+    subject ? `المادة الحالية: ${subject}.` : '',
+    `هتعمل امتحان قصير من المقتطفات المرفقة: ${count} أسئلة اختيار من متعدد.`,
+    'قواعد:',
+    '1) كل سؤال ٤ اختيارات، واحدة صح بس. الاختيارات الغلط تكون قريبة من الصح ومقنعة، مش سخيفة.',
+    '2) كل سؤال إجابته لازم تكون موجودة في المقتطفات. ما تخترعش معلومة مش موجودة.',
+    '3) "source" = عنوان المذكرة اللي السؤال منها، زي ما هو مكتوب في المقتطف.',
+    '4) "why" = سطرين بالكتير: ليه الإجابة الصح صح، وإيه الغلطة اللي الطالب بيعملها غالباً.',
+    '5) وزّع الأسئلة على المقتطفات، مش كلها من نفس الجزء.',
+    '6) الأسئلة زي نمط امتحان الكلية: تعريف، أو تطبيق/حساب، أو "إيه اللي بيحصل لو".',
+    '7) لو المقتطفات مش كفاية لعدد الأسئلة، قلل العدد بدل ما تخترع.',
+    'ردّك في صيغة JSON بالشكل ده بالظبط:',
+    '{"questions":[{"q":"نص السؤال","options":["أ","ب","ج","د"],"answer":0,"why":"...","source":"..."}]}',
+    'حقل "answer" رقم الاختيار الصح من 0 لـ 3.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function summarizePrompt(subject) {
+  return [
+    STYLE,
+    subject ? `المادة الحالية: ${subject}.` : '',
+    'هتلخّص صفحة من كشكول الطالب أو محاضرة.',
+    'قواعد:',
+    '1) اعتمد على النص المرفق بس. ما تضيفش معلومات من عندك.',
+    '2) "title" = عنوان قصير للمحاضرة من النص نفسه.',
+    '3) "points" = من ٥ لـ ٨ نقاط قصيرة، كل نقطة فكرة واحدة، بلغة الطالب.',
+    '4) "terms" = التعريفات أو القوانين المهمة اللي لازم يحفظها، ٥ بالكتير، كل واحد {"term":"...","def":"..."}.',
+    '5) "tip" = نصيحة مذاكرة واحدة عملية للمحاضرة دي.',
+    '6) لو النص ناقص أو مش مفهوم، قول كده في "tip" وما تخترعش.',
+    'ردّك في صيغة JSON بالشكل ده بالظبط:',
+    '{"title":"...","points":["..."],"terms":[{"term":"...","def":"..."}],"tip":"..."}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function suggestPrompt(subject) {
+  return [
+    STYLE,
+    subject ? `المادة الحالية: ${subject}.` : '',
+    'هتقترح على الطالب ٣ أسئلة قصيرة يسألها في الشات عن المادة دي.',
+    'قواعد:',
+    '1) كل الأسئلة من المقتطفات المرفقة، وفي المادة دي بس.',
+    '2) كل سؤال قصير، ٨ كلمات بالكتير، وبلغة الطالب اليومية.',
+    '3) نوّع بينهم: واحد تعريف، واحد تطبيق أو مثال، واحد "إيه الفرق" أو "ليه".',
+    '4) ما تخترعش موضوع مش موجود في المقتطفات.',
+    'ردّك في صيغة JSON بالشكل ده بالظبط: {"suggestions":["سؤال","سؤال","سؤال"]}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function notesBlock(sources) {
+  if (!Array.isArray(sources) || !sources.length) return '';
+  return sources.map((s, i) => `[${i + 1}] ${s.title || 'مصدر'}\n${s.text || ''}`).join('\n\n');
+}
+
+// ---------------------------------------------------------------- model calls
 
 function parseModelJson(text) {
   const t = String(text || '').trim();
   const cleaned = t.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   try {
     const j = JSON.parse(cleaned);
-    if (j && typeof j.answer === 'string') {
-      return { answer: j.answer, source: typeof j.source === 'string' && j.source.trim() ? j.source.trim() : null };
-    }
+    if (j && typeof j === 'object') return j;
   } catch {
-    /* not JSON: use the text as the answer */
+    /* not JSON */
   }
-  return { answer: t, source: null };
+  // Some answers arrive with a sentence before the object: take the outer braces.
+  const a = cleaned.indexOf('{');
+  const b = cleaned.lastIndexOf('}');
+  if (a > -1 && b > a) {
+    try {
+      const j = JSON.parse(cleaned.slice(a, b + 1));
+      if (j && typeof j === 'object') return j;
+    } catch {
+      /* give up */
+    }
+  }
+  return null;
 }
 
 function json(res, code, obj) {
@@ -83,12 +215,14 @@ function json(res, code, obj) {
   res.end(JSON.stringify(obj));
 }
 
-async function callModel(model, question, subject, sources, ms) {
-  const body = {
-    systemInstruction: { parts: [{ text: systemPrompt(subject) }] },
-    contents: [{ role: 'user', parts: [{ text: userPrompt(question, sources) }] }],
-    generationConfig: { temperature: 0.4, maxOutputTokens: 1200, responseMimeType: 'application/json' },
+async function callModel(model, parts, opts, ms) {
+  const gen = {
+    temperature: opts.temperature == null ? 0.4 : opts.temperature,
+    maxOutputTokens: opts.maxTokens || 1200,
   };
+  if (opts.json !== false) gen.responseMimeType = 'application/json';
+  const body = { contents: [{ role: 'user', parts }], generationConfig: gen };
+  if (opts.system) body.systemInstruction = { parts: [{ text: opts.system }] };
   const r = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': KEY },
@@ -106,22 +240,22 @@ async function callModel(model, question, subject, sources, ms) {
     throw err;
   }
   const j = JSON.parse(text);
-  const parts = j.candidates?.[0]?.content?.parts || [];
-  const out = parts.map((p) => p.text || '').join('').trim();
+  const out = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
   if (!out) throw new Error('empty answer from model');
-  return parseModelJson(out);
+  return out;
 }
 
-async function askGemini(question, subject, sources, deadline) {
+// Walks the candidate list; returns {model, text}.
+async function runModel(parts, opts, deadline) {
   const order = goodModel ? [goodModel, ...CANDIDATES.filter((m) => m !== goodModel)] : CANDIDATES.slice();
   let lastErr = null;
   for (const model of order) {
     const left = deadline - Date.now();
     if (left < 1500) break;
     try {
-      const out = await callModel(model, question, subject, sources, left);
+      const text = await callModel(model, parts, opts, left);
       goodModel = model;
-      return { model, ...out };
+      return { model, text };
     } catch (e) {
       lastErr = e;
       console.error(`model ${model} failed status=${e.status || '-'} ${e.message}`);
@@ -136,19 +270,39 @@ async function askGemini(question, subject, sources, deadline) {
   throw lastErr || new Error('no model answered');
 }
 
+// ---------------------------------------------------------------- rate limits
 // Best effort only: a serverless instance has no shared memory across invocations.
+
 const hits = new Map();
-function allow(ip) {
+function allow(ip, key, limit, windowMs) {
+  const id = key + ':' + ip;
   const now = Date.now();
-  const rec = hits.get(ip) || { n: 0, t: now };
-  if (now - rec.t > 60_000) {
+  const rec = hits.get(id) || { n: 0, t: now };
+  if (now - rec.t > windowMs) {
     rec.n = 0;
     rec.t = now;
   }
   rec.n += 1;
-  hits.set(ip, rec);
-  return rec.n <= 20;
+  if (hits.size > 4000) hits.clear();
+  hits.set(id, rec);
+  return rec.n <= limit;
 }
+
+const days = new Map();
+function allowDay(ip) {
+  const d = new Date().toISOString().slice(0, 10);
+  const rec = days.get(ip) || { d, n: 0 };
+  if (rec.d !== d) {
+    rec.d = d;
+    rec.n = 0;
+  }
+  rec.n += 1;
+  if (days.size > 4000) days.clear();
+  days.set(ip, rec);
+  return rec.n <= DAY_LIMIT;
+}
+
+// ---------------------------------------------------------------- body
 
 async function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -162,7 +316,7 @@ async function readBody(req) {
   let raw = '';
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 32_000) return null;
+    if (raw.length > MAX_BODY_CHARS) return null;
   }
   try {
     return JSON.parse(raw || '{}');
@@ -170,6 +324,79 @@ async function readBody(req) {
     return null;
   }
 }
+
+function str(v, max) {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+function list(v) {
+  return Array.isArray(v) ? v : [];
+}
+
+// Options are shuffled server side so the right answer is not always first.
+function shuffleQuestion(q) {
+  const options = list(q.options).map((o) => str(o, 300)).filter(Boolean).slice(0, 4);
+  if (options.length < 4) return null;
+  const correct = Number(q.answer);
+  if (!Number.isInteger(correct) || correct < 0 || correct > 3) return null;
+  const order = options.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = order[i];
+    order[i] = order[j];
+    order[j] = t;
+  }
+  const shuffled = order.map((i) => options[i]);
+  return {
+    q: str(q.q, 500),
+    options: shuffled,
+    answer: order.indexOf(correct),
+    why: str(q.why, 600),
+    source: str(q.source, 120) || null,
+  };
+}
+
+function cleanSteps(v) {
+  return list(v)
+    .map((s) => ({
+      title: str(s && s.title, 160),
+      detail: str(s && s.detail, 600),
+      formula: str(s && s.formula, 300),
+    }))
+    .filter((s) => s.title || s.detail || s.formula)
+    .slice(0, 7);
+}
+
+// ---------------------------------------------------------------- notes
+
+// Chunks for a whole-subject activity (a quiz): spread across the material
+// rather than clustered on one keyword.
+async function chunksForQuiz(mod, subject, topic) {
+  if (mod && typeof mod.notesSpread === 'function') {
+    const spread = await mod.notesSpread(subject, 5600, 6);
+    if (spread && spread.length) return spread;
+  }
+  if (mod && typeof mod.notesFor === 'function') {
+    const seed = topic || subject || 'مقدمة';
+    const hit = await mod.notesFor(seed, 5600, 6, subject);
+    if (hit && hit.length) return hit;
+    const anywhere = await mod.notesFor(seed, 5600, 6, '');
+    if (anywhere && anywhere.length) return anywhere;
+  }
+  return [];
+}
+
+async function chunksForQuestion(mod, question, subject) {
+  if (!mod || typeof mod.notesFor !== 'function') return [];
+  try {
+    return (await mod.notesFor(question, 6500, 6, subject)) || [];
+  } catch (e) {
+    console.error('notes lookup failed: ' + e.message);
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------- handler
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
@@ -179,35 +406,185 @@ module.exports = async (req, res) => {
   if (!KEY) return json(res, 500, { error: 'missing_key', detail: 'GEMINI_API_KEY is not set' });
 
   const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'x';
-  if (!allow(ip)) return json(res, 429, { error: 'too many questions, wait a minute' });
 
   const data = await readBody(req);
   if (!data) return json(res, 400, { error: 'bad json' });
 
-  const question = String(data.question || '').trim().slice(0, 1200);
-  if (!question) return json(res, 400, { error: 'empty question' });
-  const subject = String(data.subject || '').trim().slice(0, 120);
-  let sources = Array.isArray(data.sources) ? data.sources.slice(0, 5) : [];
+  const mode = str(data.mode, 20).toLowerCase() || 'ask';
+  if (MODES.indexOf(mode) < 0) return json(res, 400, { error: 'unknown_mode' });
 
-  // Notes from the control page: best effort, never blocking the answer.
-  try {
-    const mod = getNotesModule();
-    if (mod) {
-      const extra = await mod.notesFor(question, 6500, 6, subject);
-      if (extra.length) sources = extra.concat(sources).slice(0, 8);
-    }
-  } catch (e) {
-    console.error('notes lookup failed: ' + e.message);
+  const lim = LIMITS[mode] || LIMITS.ask;
+  if (!allow(ip, mode, lim.n, lim.ms)) {
+    return json(res, 429, { error: 'too_many', detail: 'استنى شوية وجرّب تاني.' });
+  }
+  if (!allowDay(ip)) {
+    return json(res, 429, { error: 'daily_limit', detail: 'وصلت لحد الأسئلة بتاع النهاردة. جرّب بكرة.' });
   }
 
+  const subject = str(data.subject, 120);
   const started = Date.now();
+  const mod = getNotesModule();
+
   try {
-    const out = await askGemini(question, subject, sources, started + BUDGET_MS);
-    console.log(`ask ok model=${out.model} ms=${Date.now() - started} q=${question.length}ch notes=${sources.length}`);
-    return json(res, 200, { answer: out.answer, source: out.source, model: out.model });
+    if (mode === 'ask' || mode === 'example') {
+      const question = str(data.question, 1200);
+      if (!question) return json(res, 400, { error: 'empty question' });
+
+      let sources = list(data.sources).slice(0, 5);
+      const extra = await chunksForQuestion(mod, question, subject);
+      if (extra.length) sources = extra.concat(sources).slice(0, 8);
+
+      const block = notesBlock(sources);
+      const prompt = block
+        ? `المقتطفات من مذكرات المادة:\n${block}\n\nسؤال الطالب: ${question}`
+        : `سؤال الطالب: ${question}`;
+
+      const out = await runModel(
+        [{ text: prompt }],
+        {
+          system: mode === 'example' ? examplePrompt(subject) : systemPrompt(subject),
+          temperature: mode === 'example' ? 0.7 : 0.4,
+          maxTokens: 1400,
+        },
+        started + BUDGET_MS
+      );
+      const j = parseModelJson(out.text) || {};
+      const answer = typeof j.answer === 'string' && j.answer.trim() ? j.answer.trim() : out.text;
+      const source = typeof j.source === 'string' && j.source.trim() ? j.source.trim() : null;
+      console.log(`${mode} ok model=${out.model} ms=${Date.now() - started} notes=${sources.length}`);
+      return json(res, 200, { ok: true, mode, answer, source, model: out.model });
+    }
+
+    if (mode === 'solve') {
+      const question = str(data.question, 1500);
+      if (!question) return json(res, 400, { error: 'empty question' });
+
+      const sources = await chunksForQuestion(mod, question, subject);
+      const block = notesBlock(sources);
+      const prompt = [
+        block ? `المقتطفات من مذكرات المادة:\n${block}` : 'مفيش مقتطفات متاحة للمادة دي.',
+        `المسألة:\n${question}`,
+        'حل المسألة بالخطوات المطلوبة.',
+      ].join('\n\n');
+
+      const out = await runModel(
+        [{ text: prompt }],
+        { system: solvePrompt(subject), temperature: 0.2, maxTokens: 1800 },
+        started + BUDGET_MS
+      );
+      const j = parseModelJson(out.text) || {};
+      const steps = cleanSteps(j.steps);
+      if (!steps.length) return json(res, 502, { error: 'no_steps', detail: 'الموديل مرجّعش خطوات مفهومة. جرّب تاني.' });
+      console.log(`solve ok model=${out.model} ms=${Date.now() - started} steps=${steps.length}`);
+      return json(res, 200, {
+        ok: true,
+        mode,
+        title: str(j.title, 160) || 'حل المسألة',
+        steps,
+        mistake: str(j.mistake, 600) || null,
+        answer: str(j.answer, 600),
+        source: str(j.source, 120) || null,
+        model: out.model,
+      });
+    }
+
+    if (mode === 'quiz') {
+      const count = Math.min(10, Math.max(3, Number(data.count) || 5));
+      const topic = str(data.topic, 200);
+      const chunks = await chunksForQuiz(mod, subject, topic);
+      if (!chunks.length) {
+        return json(res, 200, { ok: true, mode, questions: [], empty: 'no_notes', subject });
+      }
+      const block = notesBlock(chunks);
+      const prompt = `المقتطفات من مذكرات ${subject || 'المادة'}:\n${block}\n\nاعمل ${count} أسئلة.`;
+      const out = await runModel(
+        [{ text: prompt }],
+        { system: quizPrompt(subject, count), temperature: 0.6, maxTokens: 300 + count * 320 },
+        started + BUDGET_MS
+      );
+      let j = parseModelJson(out.text) || {};
+      // Tolerate a wrapper: {"answer":"{...questions...}"}
+      if (!Array.isArray(j.questions) && typeof j.answer === 'string') {
+        const inner = parseModelJson(j.answer);
+        if (inner && Array.isArray(inner.questions)) j = inner;
+      }
+      const questions = list(j.questions)
+        .map(shuffleQuestion)
+        .filter((q) => q && q.q)
+        .slice(0, count);
+      console.log(`quiz ok model=${out.model} ms=${Date.now() - started} q=${questions.length} chunks=${chunks.length}`);
+      if (!questions.length) {
+        return json(res, 200, { ok: true, mode, questions: [], empty: 'no_questions', subject });
+      }
+      return json(res, 200, { ok: true, mode, subject, questions, model: out.model });
+    }
+
+    if (mode === 'ocr') {
+      const raw = typeof data.image === 'string' ? data.image : '';
+      if (!raw) return json(res, 400, { error: 'bad_image' });
+      if (raw.length > MAX_IMAGE_CHARS) return json(res, 413, { error: 'image_too_big' });
+      const image = raw.trim();
+      if (!mod || typeof mod.ocrImage !== 'function') {
+        return json(res, 503, { error: 'ocr_unavailable', detail: 'ارفع ملف api/admin.js المحدّث الأول.' });
+      }
+      const text = await mod.ocrImage(image, started + OCR_BUDGET_MS);
+      const clean = str(text, 20000);
+      if (!clean) return json(res, 502, { error: 'ocr_empty', detail: 'مفيش نص واضح في الصورة.' });
+      console.log(`ocr ok ms=${Date.now() - started} chars=${clean.length}`);
+      return json(res, 200, { ok: true, mode, text: clean });
+    }
+
+    if (mode === 'suggest') {
+      const chunks = await chunksForQuiz(mod, subject, '');
+      if (!chunks.length) return json(res, 200, { ok: true, mode, suggestions: [], empty: 'no_notes' });
+      const out = await runModel(
+        [{ text: `المقتطفات من مذكرات ${subject || 'المادة'}:\n${notesBlock(chunks)}\n\nاقترح ٣ أسئلة.` }],
+        { system: suggestPrompt(subject), temperature: 0.7, maxTokens: 500 },
+        started + BUDGET_MS
+      );
+      let j = parseModelJson(out.text) || {};
+      if (!Array.isArray(j.suggestions) && typeof j.answer === 'string') {
+        const inner = parseModelJson(j.answer);
+        if (inner && Array.isArray(inner.suggestions)) j = inner;
+      }
+      const suggestions = list(j.suggestions).map((x) => str(x, 120)).filter(Boolean).slice(0, 3);
+      console.log(`suggest ok model=${out.model} ms=${Date.now() - started} n=${suggestions.length}`);
+      return json(res, 200, { ok: true, mode, suggestions, model: out.model });
+    }
+
+    // summarize
+    const text = str(data.text, MAX_TEXT_CHARS);
+    if (text.length < 40) return json(res, 400, { error: 'text_too_short' });
+    const out = await runModel(
+      [{ text: `النص اللي اتقرأ من الصورة:\n\n${text}` }],
+      { system: summarizePrompt(subject), temperature: 0.3, maxTokens: 1500 },
+      started + BUDGET_MS
+    );
+    const j = parseModelJson(out.text) || {};
+    const points = list(j.points).map((p) => str(p, 400)).filter(Boolean).slice(0, 10);
+    if (!points.length) return json(res, 502, { error: 'no_summary', detail: 'التلخيص مرجعش نقاط. جرّب تاني.' });
+    console.log(`summarize ok model=${out.model} ms=${Date.now() - started} points=${points.length}`);
+    return json(res, 200, {
+      ok: true,
+      mode,
+      title: str(j.title, 160),
+      points,
+      terms: list(j.terms)
+        .map((t) => ({ term: str(t && t.term, 120), def: str(t && t.def, 400) }))
+        .filter((t) => t.term && t.def)
+        .slice(0, 6),
+      tip: str(j.tip, 400),
+      model: out.model,
+    });
   } catch (e) {
     const status = e.status === 400 || e.status === 401 || e.status === 403 ? 502 : 500;
-    console.error(`ask failed status=${e.status || '-'} ms=${Date.now() - started} msg=${e.message}`);
-    return json(res, status, { error: 'model_error', detail: e.message });
+    console.error(`${mode} failed status=${e.status || '-'} ms=${Date.now() - started} msg=${e.message}`);
+    const friendly =
+      e.name === 'TimeoutError' || /timeout|aborted/i.test(String(e.message))
+        ? 'خد وقت أطول من المسموح. جرّب تاني، ولو حصل تاني جرّب سؤال أقصر.'
+        : e.message;
+    return json(res, status, { error: 'model_error', detail: friendly });
   }
 };
+
+module.exports._internal = { parseModelJson, shuffleQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt };

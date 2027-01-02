@@ -582,6 +582,30 @@ async function notesFor(question, maxChars, maxChunks, subject) {
   return out;
 }
 
+// Chunks spread across one subject's material, for a whole-subject activity like
+// a quiz. notesFor() scores against a question, so it clusters; this walks the
+// material evenly instead, so questions cover the book and not one keyword.
+async function notesSpread(subject, maxChars, maxChunks) {
+  if (!blobAuth()) return [];
+  const chunks = await loadChunks();
+  if (!chunks.length) return [];
+  const want = String(subject || '').trim();
+  const mine = want ? chunks.filter((c) => c.subject === want) : chunks;
+  const pool = mine.length ? mine : chunks;
+  const limitChars = maxChars || 6000;
+  const limitChunks = maxChunks || 6;
+  const step = Math.max(1, Math.floor(pool.length / limitChunks));
+  const out = [];
+  let total = 0;
+  for (let i = 0; i < pool.length && out.length < limitChunks; i += step) {
+    const c = pool[i];
+    if (total + c.text.length > limitChars) continue;
+    out.push({ title: c.title, text: c.text });
+    total += c.text.length;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- OCR (Gemini vision)
 
 async function ocrImage(dataUrl, deadline) {
@@ -726,6 +750,30 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // Public: the signed-in person types their own display name once, and the app
+  // greets them with it from then on. Scoped to their own session cookie.
+  if (action === 'name') {
+    if (method !== 'POST') return json(res, 405, { error: 'method' });
+    const sub = userSubFromRequest(req);
+    if (!sub) return json(res, 401, { error: 'no_user' });
+    const body = await readBody(req);
+    if (!body) return json(res, 400, { error: 'bad_request' });
+    const name = String(body.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name) return json(res, 400, { error: 'empty_name' });
+    try {
+      const doc = await readUsers();
+      const u = doc.users.find((x) => x.sub === sub);
+      if (u) {
+        u.name = name;
+        await writeUsers(doc);
+      }
+      return json(res, 200, { ok: true, name });
+    } catch (e) {
+      console.error('name save failed: ' + e.message);
+      return json(res, 503, { error: 'storage' });
+    }
+  }
+
   // Public: exchange a Google ID token for a session and record the account.
   if (action === 'auth') {
     if (method !== 'POST') return json(res, 405, { error: 'method' });
@@ -868,3 +916,7 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.notesFor = notesFor;
+module.exports.notesSpread = notesSpread;
+// The app's /api/ask reuses this same vision call for photo input, so there is
+// one OCR path in the deployment, not two.
+module.exports.ocrImage = ocrImage;
