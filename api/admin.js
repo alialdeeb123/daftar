@@ -922,6 +922,57 @@ module.exports = async function handler(req, res) {
     }
   }
 
+  // What the chapter parser actually finds in every subject, and how much of
+  // each note it leaves uncovered. Password only: it is about the material.
+  if (action === 'chapters-report') {
+    if (!isAuthed(req)) return json(res, 401, { error: 'unauthorized' });
+    let ask = null;
+    try { ask = require('./ask.js'); } catch (e) { ask = null; }
+    const scan = ask && typeof ask.chapterScan === 'function' ? ask.chapterScan
+      : ask && typeof ask.deriveChapters === 'function' ? ask.deriveChapters : null;
+    if (!scan) return json(res, 200, { ok: false, why: 'parser unavailable' });
+    try {
+      const doc = await readDoc();
+      const bySubject = new Map();
+      (doc.notes || []).forEach((n) => {
+        const sub = String(n.subject || 'عام');
+        if (!bySubject.has(sub)) bySubject.set(sub, []);
+        bySubject.get(sub).push(n);
+      });
+      const out = [];
+      bySubject.forEach((notes, subject) => {
+        let text = '';
+        notes.forEach((n) => { text += `\n\n=== مذكرة: ${n.title || ''} ===\n\n` + String(n.text || ''); });
+        const d = scan(text) || {};
+        const chapters = (d.chapters || []).map((c) => ({
+          title: c.title,
+          chars: c.chars,
+          pages: Math.max(1, Math.round(c.chars / 1800)),
+        }));
+        const total = text.length;
+        const covered = typeof d.coveredChars === 'number'
+          ? d.coveredChars : chapters.reduce((a, c) => a + c.chars, 0);
+        out.push({
+          subject,
+          notes: notes.map((n) => ({ title: n.title || '', chars: String(n.text || '').length, at: n.at || '' })),
+          totalChars: total,
+          from: d.from || 'none',
+          chapters,
+          coveredChars: covered,
+          coverage: total ? Math.round((covered / total) * 100) : 0,
+          headChars: d.headChars || 0,
+          tailChars: d.tailChars || 0,
+          gaps: (d.gaps || []).map((g) => ({ chars: g.chars, text: String(g.text || '').slice(0, 160) })),
+          folded: (d.dropped || []).map((x) => x.title),
+        });
+      });
+      out.sort((a, b) => b.totalChars - a.totalChars);
+      return json(res, 200, { ok: true, subjects: out });
+    } catch (e) {
+      return json(res, 200, { ok: false, why: String(e.message || 'error').slice(0, 90) });
+    }
+  }
+
   // The admin page lists them. Password session only: these are students' words.
   if (action === 'feedback-list') {
     if (!isAuthed(req)) return json(res, 401, { error: 'unauthorized' });
@@ -1047,6 +1098,30 @@ module.exports = async function handler(req, res) {
   }
 };
 
+// The full text of a subject's notes, for the chapter work: every note with its
+// title and text, plus a version that changes whenever the material changes, so
+// a cached chapter list or summary is thrown away when a note is re-uploaded.
+async function notesFull(subject) {
+  if (!blobAuth()) return { notes: [], version: 'none' };
+  const doc = await readDoc();
+  const want = String(subject || '').trim();
+  const mine = (doc.notes || []).filter((n) => !want || String(n.subject || '') === want);
+  const notes = mine.map((n) => ({
+    id: String(n.id || ''),
+    title: String(n.title || 'مذكرة').slice(0, 120),
+    subject: String(n.subject || ''),
+    text: String(n.text || ''),
+    at: String(n.at || ''),
+  }));
+  const version = crypto
+    .createHash('sha1')
+    .update(notes.map((n) => n.id + ':' + n.title + ':' + n.text.length + ':' + n.at).join('|'))
+    .digest('hex')
+    .slice(0, 12);
+  return { notes, version };
+}
+
+module.exports.notesFull = notesFull;
 module.exports.notesFor = notesFor;
 // /api/ask reuses the session check and the blob store from here, so there is
 // one implementation of each in the deployment.
