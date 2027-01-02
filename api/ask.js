@@ -126,18 +126,21 @@ function quizPrompt(subject, count) {
   return [
     STYLE,
     subject ? `المادة الحالية: ${subject}.` : '',
-    `هتعمل امتحان قصير من المقتطفات المرفقة: ${count} أسئلة اختيار من متعدد.`,
+    `هتعمل امتحان من المقتطفات المرفقة: ${count} أسئلة، والأنواع متنوعة.`,
     'قواعد:',
-    '1) كل سؤال ٤ اختيارات، واحدة صح بس. الاختيارات الغلط تكون قريبة من الصح ومقنعة، مش سخيفة.',
-    '2) كل سؤال إجابته لازم تكون موجودة في المقتطفات. ما تخترعش معلومة مش موجودة.',
+    '1) وزّع الأنواع كده: حوالي نصهم اختيار من متعدد، وربعهم صح أو خطأ، وربعهم مسألة محلولة.',
+    '2) كل سؤال إجابته موجودة في المقتطفات. ما تخترعش معلومة ولا رقم مش موجود في المقتطف.',
     '3) "source" = عنوان المذكرة اللي السؤال منها، زي ما هو مكتوب في المقتطف.',
     '4) "why" = سطرين بالكتير: ليه الإجابة الصح صح، وإيه الغلطة اللي الطالب بيعملها غالباً.',
     '5) وزّع الأسئلة على المقتطفات، مش كلها من نفس الجزء.',
-    '6) الأسئلة زي نمط امتحان الكلية: تعريف، أو تطبيق/حساب، أو "إيه اللي بيحصل لو".',
-    '7) لو المقتطفات مش كفاية لعدد الأسئلة، قلل العدد بدل ما تخترع.',
-    'ردّك في صيغة JSON بالشكل ده بالظبط:',
-    '{"questions":[{"q":"نص السؤال","options":["أ","ب","ج","د"],"answer":0,"why":"...","source":"..."}]}',
-    'حقل "answer" رقم الاختيار الصح من 0 لـ 3.',
+    '6) لو المقتطفات مش كفاية للعدد، قلل العدد بدل ما تخترع.',
+    'الشكل بالظبط:',
+    '{"questions":[',
+    ' {"type":"mcq","q":"...","options":["أ","ب","ج","د"],"answer":0,"why":"...","source":"..."},',
+    ' {"type":"tf","q":"...","answer":true,"why":"...","source":"..."},',
+    ' {"type":"solve","q":"نص المسألة","steps":[{"title":"...","detail":"...","formula":"..."}],"answer":"النتيجة النهائية","why":"...","source":"..."}',
+    ']}',
+    'في mcq حقل "answer" رقم الاختيار الصح من 0 لـ 3، وفي tf يكون true أو false.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -334,25 +337,47 @@ function list(v) {
 }
 
 // Options are shuffled server side so the right answer is not always first.
-function shuffleQuestion(q) {
-  const options = list(q.options).map((o) => str(o, 300)).filter(Boolean).slice(0, 4);
+// Three shapes come back from the model: multiple choice, true/false, and a
+// worked problem. Anything that does not fit one of them is dropped, so a
+// malformed question never reaches the screen.
+function normalizeQuestion(q) {
+  if (!q || typeof q !== 'object') return null;
+  const text = str(q.q, 500);
+  if (!text) return null;
+  const source = str(q.source, 120) || null;
+  const why = str(q.why, 600);
+  const type = str(q.type, 12).toLowerCase();
+  const options = list(q.options).map((o) => str(o, 300)).filter(Boolean);
+
+  if (type === 'tf' || (!options.length && (q.answer === true || q.answer === false))) {
+    const a = q.answer === true || String(q.answer).toLowerCase() === 'true' || q.answer === 1;
+    return { type: 'tf', q: text, answer: a, why, source };
+  }
+
+  if (type === 'solve' || !options.length) {
+    const steps = cleanSteps(q.steps);
+    const answer = str(typeof q.answer === 'string' ? q.answer : q.answer_text, 600);
+    if (!answer && !steps.length) return null;
+    return { type: 'solve', q: text, steps, answer, why, source };
+  }
+
   if (options.length < 4) return null;
   const correct = Number(q.answer);
   if (!Number.isInteger(correct) || correct < 0 || correct > 3) return null;
-  const order = options.map((_, i) => i);
+  const order = options.slice(0, 4).map((_, i) => i);
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     const t = order[i];
     order[i] = order[j];
     order[j] = t;
   }
-  const shuffled = order.map((i) => options[i]);
   return {
-    q: str(q.q, 500),
-    options: shuffled,
+    type: 'mcq',
+    q: text,
+    options: order.map((i) => options[i]),
     answer: order.indexOf(correct),
-    why: str(q.why, 600),
-    source: str(q.source, 120) || null,
+    why,
+    source,
   };
 }
 
@@ -489,7 +514,7 @@ module.exports = async (req, res) => {
     }
 
     if (mode === 'quiz') {
-      const count = Math.min(10, Math.max(3, Number(data.count) || 5));
+      const count = Math.min(12, Math.max(4, Number(data.count) || 10));
       const topic = str(data.topic, 200);
       const chunks = await chunksForQuiz(mod, subject, topic);
       if (!chunks.length) {
@@ -509,14 +534,24 @@ module.exports = async (req, res) => {
         if (inner && Array.isArray(inner.questions)) j = inner;
       }
       const questions = list(j.questions)
-        .map(shuffleQuestion)
+        .map(normalizeQuestion)
         .filter((q) => q && q.q)
         .slice(0, count);
       console.log(`quiz ok model=${out.model} ms=${Date.now() - started} q=${questions.length} chunks=${chunks.length}`);
       if (!questions.length) {
         return json(res, 200, { ok: true, mode, questions: [], empty: 'no_questions', subject });
       }
-      return json(res, 200, { ok: true, mode, subject, questions, model: out.model });
+      // Fewer questions than asked for means the material ran out: say so
+      // rather than pretend the exam is complete.
+      return json(res, 200, {
+        ok: true,
+        mode,
+        subject,
+        questions,
+        asked: count,
+        thin: questions.length < count,
+        model: out.model,
+      });
     }
 
     if (mode === 'ocr') {
@@ -587,4 +622,4 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports._internal = { parseModelJson, shuffleQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt };
+module.exports._internal = { parseModelJson, normalizeQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt };
