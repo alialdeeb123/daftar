@@ -13,6 +13,10 @@
 //   mode 'summarize'  {text, subject}                    -> {title, points[], terms[], tip, model}
 //   mode 'suggest'    {subject}                          -> {suggestions[], model}
 //
+// Every request needs a Google session (the cookie /api/admin?action=auth sets).
+// Each signed-in person gets a daily allowance, and the whole project has a
+// second, wider cap so one busy hour cannot burn the free model quota.
+//
 // Notes uploaded through the control page (/api/admin) live in Vercel Blob.
 // Every mode that answers from the material reads those notes through
 // notesFor()/notesSpread() in admin.js, so answers stay grounded in the books
@@ -42,8 +46,25 @@ const LIMITS = {
   summarize: { n: 10, ms: 60000 },
   suggest: { n: 8, ms: 60000 },
 };
-// A second, wider guard: a single client cannot burn the key all day.
-const DAY_LIMIT = Number(process.env.ASK_DAY_LIMIT || 250);
+
+// Daily allowances. Per person, then a project-wide safety cap.
+const USER_DAY_LIMIT = Number(process.env.ASK_USER_DAY_LIMIT || 40);
+const GLOBAL_DAY_LIMIT = Number(process.env.ASK_GLOBAL_DAY_LIMIT || 1200);
+const USAGE_PATH = 'usage/daftar-usage.json';
+// When the project allowance runs out, it comes back with Google's own daily
+// reset, which is midnight Pacific = 10:00 in Cairo.
+const RESET_LABEL = '١٠ الصبح';
+
+// A second provider for the moments Gemini answers 429: OpenRouter's free
+// models. The key is only ever read from the environment and never logged.
+const OR_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OR_KEY = (process.env.OPENROUTER_API_KEY || '').trim();
+const OR_TEXT_MODELS = (process.env.OPENROUTER_MODELS ||
+  'meta-llama/llama-3.3-70b-instruct:free,qwen/qwen-2.5-72b-instruct:free,google/gemma-2-9b-it:free')
+  .split(',').map((m) => m.trim()).filter(Boolean);
+const OR_VISION_MODELS = (process.env.OPENROUTER_VISION_MODELS ||
+  'qwen/qwen2.5-vl-72b-instruct:free,meta-llama/llama-3.2-11b-vision-instruct:free')
+  .split(',').map((m) => m.trim()).filter(Boolean);
 
 const MAX_IMAGE_CHARS = 4000000; // ~3 MB of image, as a base64 data URL
 const MAX_TEXT_CHARS = 14000;
@@ -62,6 +83,65 @@ function getNotesModule() {
     }
   }
   return notesModule;
+}
+
+// ---------------------------------------------------------------- daily allowance
+
+// Cairo's calendar day, so "tomorrow" means tomorrow for the student.
+function dayKey() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date());
+  } catch (e) {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function arNum(n) {
+  return String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d]);
+}
+
+// One document in the same store as the notes, so every serverless instance
+// sees the same counters. A failed read or write never blocks an answer.
+async function bumpUsage(mod, sub) {
+  if (!mod || typeof mod.blobReadText !== 'function' || typeof mod.blobWriteText !== 'function') return null;
+  try {
+    if (typeof mod.blobAuth === 'function' && !mod.blobAuth()) return null;
+  } catch (e) {
+    return null;
+  }
+  const day = dayKey();
+  let doc = null;
+  try {
+    const raw = await mod.blobReadText(USAGE_PATH, 200000);
+    if (raw) doc = JSON.parse(raw);
+  } catch (e) {
+    doc = null;
+  }
+  if (!doc || typeof doc !== 'object' || doc.day !== day) doc = { day, users: {}, total: 0 };
+  if (!doc.users || typeof doc.users !== 'object') doc.users = {};
+  const used = Number(doc.users[sub] || 0);
+  const total = Number(doc.total || 0);
+  const out = {
+    day,
+    userUsed: used,
+    userLimit: USER_DAY_LIMIT,
+    total,
+    globalLimit: GLOBAL_DAY_LIMIT,
+    userLeft: USER_DAY_LIMIT - used - 1,
+    globalLeft: GLOBAL_DAY_LIMIT - total - 1,
+  };
+  // Only count the call if it is allowed to happen.
+  if (out.userLeft < 0 || out.globalLeft < 0) return out;
+  doc.users[sub] = used + 1;
+  doc.total = total + 1;
+  try {
+    await mod.blobWriteText(USAGE_PATH, JSON.stringify(doc));
+  } catch (e) {
+    console.error('usage write failed: ' + e.message);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- prompts
@@ -248,10 +328,75 @@ async function callModel(model, parts, opts, ms) {
   return out;
 }
 
+// Same request, second provider. Only called when Gemini says "out of quota".
+function orParts(parts, system) {
+  const content = [];
+  for (const p of parts) {
+    if (p && typeof p.text === 'string') content.push({ type: 'text', text: p.text });
+    else if (p && p.inlineData) {
+      content.push({
+        type: 'image_url',
+        image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` },
+      });
+    }
+  }
+  const messages = [];
+  if (system) messages.push({ role: 'system', content: system });
+  messages.push({ role: 'user', content });
+  return messages;
+}
+
+async function runOpenRouter(parts, opts, deadline) {
+  if (!OR_KEY) return null;
+  const vision = parts.some((p) => p && p.inlineData);
+  const models = vision ? OR_VISION_MODELS : OR_TEXT_MODELS;
+  if (!models.length) return null;
+  const body = {
+    messages: orParts(parts, opts.system),
+    temperature: opts.temperature == null ? 0.4 : opts.temperature,
+    max_tokens: opts.maxTokens || 1200,
+  };
+  if (opts.json !== false) body.response_format = { type: 'json_object' };
+  let lastErr = null;
+  for (const model of models) {
+    const left = deadline - Date.now();
+    if (left < 2000) break;
+    try {
+      const r = await fetch(OR_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${OR_KEY}`,
+          'HTTP-Referer': 'https://daftar-rho-sand.vercel.app',
+          'X-Title': 'Daftar',
+        },
+        body: JSON.stringify(Object.assign({ model }, body)),
+        signal: AbortSignal.timeout(Math.max(2000, left)),
+      });
+      const text = await r.text();
+      if (!r.ok) {
+        const err = new Error('openrouter HTTP ' + r.status);
+        err.status = r.status;
+        throw err;
+      }
+      const j = JSON.parse(text);
+      const out = String(j?.choices?.[0]?.message?.content || '').trim();
+      if (!out) throw new Error('openrouter empty');
+      console.log(`fallback ok provider=openrouter model=${model}`);
+      return { model: 'openrouter:' + model, text: out };
+    } catch (e) {
+      lastErr = e;
+      console.error('openrouter failed status=' + (e.status || '-') + ' ' + e.message);
+    }
+  }
+  throw lastErr || new Error('openrouter unavailable');
+}
+
 // Walks the candidate list; returns {model, text}.
 async function runModel(parts, opts, deadline) {
   const order = goodModel ? [goodModel, ...CANDIDATES.filter((m) => m !== goodModel)] : CANDIDATES.slice();
   let lastErr = null;
+  let quota = false;
   for (const model of order) {
     const left = deadline - Date.now();
     if (left < 1500) break;
@@ -267,8 +412,16 @@ async function runModel(parts, opts, deadline) {
         if (i > -1) CANDIDATES.splice(i, 1);
         if (goodModel === model) goodModel = null;
       }
+      if (e.status === 429 || e.status === 503 || /quota|rate limit/i.test(String(e.message))) quota = true;
       if (e.status !== 503 && e.status !== 429 && e.status !== 404) throw e;
     }
+  }
+  if (quota || !lastErr) {
+    const alt = await runOpenRouter(parts, opts, deadline).catch((e) => {
+      console.error('fallback failed: ' + e.message);
+      return null;
+    });
+    if (alt) return alt;
   }
   throw lastErr || new Error('no model answered');
 }
@@ -291,19 +444,6 @@ function allow(ip, key, limit, windowMs) {
   return rec.n <= limit;
 }
 
-const days = new Map();
-function allowDay(ip) {
-  const d = new Date().toISOString().slice(0, 10);
-  const rec = days.get(ip) || { d, n: 0 };
-  if (rec.d !== d) {
-    rec.d = d;
-    rec.n = 0;
-  }
-  rec.n += 1;
-  if (days.size > 4000) days.clear();
-  days.set(ip, rec);
-  return rec.n <= DAY_LIMIT;
-}
 
 // ---------------------------------------------------------------- body
 
@@ -442,13 +582,34 @@ module.exports = async (req, res) => {
   if (!allow(ip, mode, lim.n, lim.ms)) {
     return json(res, 429, { error: 'too_many', detail: 'استنى شوية وجرّب تاني.' });
   }
-  if (!allowDay(ip)) {
-    return json(res, 429, { error: 'daily_limit', detail: 'وصلت لحد الأسئلة بتاع النهاردة. جرّب بكرة.' });
+
+  // Who is asking. No session, no model call: the key is not a public tap.
+  const mod = getNotesModule();
+  if (!mod || typeof mod.userSubFromRequest !== 'function') {
+    return json(res, 503, { error: 'auth_unavailable', detail: 'السيرفر لسه بيجهّز. جرّب تاني بعد شوية.' });
+  }
+  const sub = mod.userSubFromRequest(req);
+  if (!sub) {
+    return json(res, 401, { error: 'unauthorized', detail: 'لازم تسجّل دخول بحساب جوجل الأول.' });
+  }
+
+  // Daily allowance, per person and for the project as a whole.
+  const usage = await bumpUsage(mod, sub);
+  if (usage && usage.userLeft < 0) {
+    return json(res, 429, {
+      error: 'user_daily',
+      detail: `وصلت لحد النهاردة: ${arNum(usage.userLimit)} سؤال. الحصة بترجع بكرة الصبح، ومذاكرتك كلها محفوظة.`,
+    });
+  }
+  if (usage && usage.globalLeft < 0) {
+    return json(res, 429, {
+      error: 'global_daily',
+      detail: `خلاص استهلكنا حصة النهاردة. الأسئلة بترجع ${RESET_LABEL}، استعمل الوقت ده في مراجعة المذكرات.`,
+    });
   }
 
   const subject = str(data.subject, 120);
   const started = Date.now();
-  const mod = getNotesModule();
 
   try {
     if (mode === 'ask' || mode === 'example') {
@@ -612,8 +773,15 @@ module.exports = async (req, res) => {
       model: out.model,
     });
   } catch (e) {
-    const status = e.status === 400 || e.status === 401 || e.status === 403 ? 502 : 500;
+    const quota = e.status === 429 || /quota|rate limit|exhausted/i.test(String(e.message));
+    const status = quota ? 429 : e.status === 400 || e.status === 401 || e.status === 403 ? 502 : 500;
     console.error(`${mode} failed status=${e.status || '-'} ms=${Date.now() - started} msg=${e.message}`);
+    if (quota) {
+      return json(res, 429, {
+        error: 'model_quota',
+        detail: `الموديل مشغول أو حصته خلصت دلوقتي. جرّب تاني بعد دقيقة، ولو فضل كده يبقى الحصة بترجع ${RESET_LABEL}.`,
+      });
+    }
     const friendly =
       e.name === 'TimeoutError' || /timeout|aborted/i.test(String(e.message))
         ? 'خد وقت أطول من المسموح. جرّب تاني، ولو حصل تاني جرّب سؤال أقصر.'

@@ -344,6 +344,13 @@ function userSubFromRequest(req) {
   return same(raw.slice(i + 1), want) ? sub : null;
 }
 
+// The library index (subjects, note titles, counts, excerpts) belongs to people
+// who signed in, not to anyone holding the URL. The control page's admin cookie
+// counts too, because that page reads the same two actions.
+function isMember(req) {
+  return isAuthed(req) || Boolean(userSubFromRequest(req));
+}
+
 async function readUsers() {
   const raw = await blobReadText(USERS_PATH, 6000);
   if (!raw) return { v: 1, updated: null, users: [] };
@@ -697,6 +704,7 @@ module.exports = async function handler(req, res) {
   // Public: the app's subject screens show which notes exist. Titles and a
   // short excerpt only; the full text never leaves the server.
   if (action === 'notes') {
+    if (!isMember(req)) return json(res, 401, { error: 'unauthorized' });
     try {
       const doc = await readDocCached(20000);
       const want = String(url.searchParams.get('subject') || '').trim();
@@ -806,6 +814,7 @@ module.exports = async function handler(req, res) {
 
   // Public: years, subjects and the subject-screen buttons.
   if (action === 'config') {
+    if (!isMember(req)) return json(res, 401, { error: 'unauthorized' });
     try {
       const cfg = await readConfig();
       return json(res, 200, { ok: true, config: cfg });
@@ -916,6 +925,12 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.notesFor = notesFor;
+// /api/ask reuses the session check and the blob store from here, so there is
+// one implementation of each in the deployment.
+module.exports.userSubFromRequest = userSubFromRequest;
+module.exports.blobReadText = blobReadText;
+module.exports.blobWriteText = blobWriteText;
+module.exports.blobAuth = blobAuth;
 module.exports.notesSpread = notesSpread;
 // The app's /api/ask reuses this same vision call for photo input, so there is
 // one OCR path in the deployment, not two.
