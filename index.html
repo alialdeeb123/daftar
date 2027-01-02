@@ -85,6 +85,32 @@ svg{display:block}
   font-weight:800;font-size:18px;letter-spacing:-.5px;
   box-shadow:0 6px 14px -8px rgba(11,107,95,.9);
 }
+button.avatar{padding:0;border:0;font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+/* account sheet: who is signed in, and the way out */
+.sheet-wrap{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
+  background:rgba(10,26,23,.42);opacity:0;transition:opacity .18s ease}
+.sheet-wrap.on{opacity:1}
+.sheet-wrap[hidden]{display:none!important}
+.sheet{width:100%;max-width:430px;background:var(--card);border-radius:22px 22px 0 0;
+  padding:10px 16px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -18px 40px -24px rgba(6,32,28,.5);
+  transform:translateY(14px);transition:transform .18s ease}
+.sheet-wrap.on .sheet{transform:none}
+.sheet-grip{width:38px;height:4px;border-radius:99px;background:var(--line);margin:2px auto 14px}
+.sheet-id{display:flex;align-items:center;gap:11px;padding:2px 2px 13px;border-bottom:1px solid var(--line-2)}
+.sheet-id .av{width:42px;height:42px;border-radius:14px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(150deg,#0F7A6C,#0A574C);color:#F2FBF8;font-weight:800;font-size:17px}
+.sheet-id b{display:block;font-size:14px;font-weight:800;color:var(--ink);line-height:1.4}
+.sheet-id span{display:block;font-size:11.5px;color:var(--ink-3);font-weight:600;margin-top:2px;
+  direction:ltr;text-align:right;word-break:break-all}
+.sheet-row{display:block;width:100%;text-align:right;border:0;background:transparent;font-family:inherit;
+  font-size:13.5px;font-weight:800;color:var(--ink);padding:14px 6px;border-radius:13px;cursor:pointer}
+.sheet-row:active{background:var(--teal-soft-2)}
+.sheet-row.danger{color:var(--red)}
+.sheet-row.plain{color:var(--ink-2);font-weight:700}
+.sheet-row[disabled]{opacity:.55}
+.sheet-note{margin:-2px 6px 8px;font-size:11px;font-weight:600;color:var(--ink-3);line-height:1.8}
+.sheet-err{margin:2px 6px 6px;font-size:11.5px;font-weight:700;color:var(--red);line-height:1.75}
 .hello{flex:1;min-width:0}
 .hello .kicker{font-size:11.5px;color:var(--ink-3);font-weight:600;letter-spacing:.2px}
 .hello h1{margin:0;font-size:17px;font-weight:800;letter-spacing:-.2px;line-height:1.35}
@@ -633,7 +659,7 @@ svg{display:block}
   <!-- ============================= HOME ============================= -->
   <section class="screen" id="s-home" data-route="home">
     <div class="topbar">
-      <div class="avatar" id="homeAvatar">د</div>
+      <button class="avatar" id="homeAvatar" type="button" aria-label="حسابك">د</button>
       <div class="hello">
         <div class="kicker" id="homeKicker">دفتر • كلية التجارة جامعة قنا</div>
         <h1 id="homeGreet">أهلاً بيك</h1>
@@ -948,6 +974,24 @@ svg{display:block}
       تمارين
     </button>
   </nav>
+
+  <!-- ============ account sheet: who is signed in, and sign out ============ -->
+  <div class="sheet-wrap" id="acctSheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="حسابك">
+      <div class="sheet-grip"></div>
+      <div class="sheet-id">
+        <div class="av" id="sheetAv">د</div>
+        <div style="min-width:0">
+          <b id="sheetName">—</b>
+          <span id="sheetEmail" dir="ltr"></span>
+        </div>
+      </div>
+      <button class="sheet-row danger" id="sheetOut" type="button">تسجيل خروج</button>
+      <p class="sheet-note">خروج من التطبيق، وشاشة اختيار الحساب هتظهرلك المرة الجاية.</p>
+      <p class="sheet-err" id="sheetErr" hidden></p>
+      <button class="sheet-row plain" id="sheetCancel" type="button">إلغاء</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -2102,6 +2146,7 @@ svg{display:block}
   function paintWho(name) {
     name = firstName(name);
     if (!name) return false;
+    acctName = name;
     var g = $('homeGreet'), a = $('homeAvatar');
     if (g) g.textContent = 'إزيك يا ' + name;
     if (a) a.textContent = name.slice(0, 1);
@@ -2151,6 +2196,8 @@ svg{display:block}
       .then(function (r) { return r.json(); })
       .then(function (j) {
         var u = (j && j.user) || {};
+        // Nobody is signed in yet: there is no one to name, and the gate is up.
+        if (!u.email) return;
         acctEmail = String(u.email || '').trim().toLowerCase();
         if (acctEmail) writeLS(ACCT_LS, acctEmail);
         var key = nameKey(acctEmail);
@@ -2180,11 +2227,79 @@ svg{display:block}
       .catch(function () {
         // Offline: show the last account's own name, never a different one.
         acctEmail = readLS(ACCT_LS);
+        if (!acctEmail) return;                 // no session on this device: nothing to ask
         var own = firstName(readLS(nameKey(acctEmail)));
         if (own) paintWho(own); else askName();
       });
   }
   window.daftarWho = whoAmI;
+
+  /* ---------------- the account sheet: who is signed in, and sign out ---------------- */
+
+  var acctName = '';
+
+  function sheetFill() {
+    var av = $('sheetAv'), nm = $('sheetName'), em = $('sheetEmail'), err = $('sheetErr'), out = $('sheetOut');
+    if (av) av.textContent = acctName ? acctName.slice(0, 1) : 'د';
+    if (nm) nm.textContent = acctName || 'حسابك';
+    if (em) em.textContent = acctEmail || '—';
+    if (err) { err.hidden = true; err.textContent = ''; }
+    if (out) out.disabled = false;
+  }
+
+  function sheetOpen() {
+    var w = $('acctSheet');
+    if (!w) return false;
+    sheetFill();
+    w.hidden = false;
+    requestAnimationFrame(function () { w.classList.add('on'); });
+    return true;
+  }
+
+  function sheetClose() {
+    var w = $('acctSheet');
+    if (!w || w.hidden) return;
+    w.classList.remove('on');
+    setTimeout(function () { w.hidden = true; }, 200);
+  }
+
+  function signOut() {
+    var out = $('sheetOut'), err = $('sheetErr');
+    if (!out || out.disabled) return;
+    out.disabled = true;
+    if (err) { err.hidden = true; err.textContent = ''; }
+    // Google does not let a site sign someone out of accounts.google.com. What
+    // it does allow: stop the account being picked again by itself, so the next
+    // sign-in opens the account chooser. Google holds the Google session.
+    try {
+      if (window.google && google.accounts && google.accounts.id && google.accounts.id.disableAutoSelect) {
+        google.accounts.id.disableAutoSelect();
+      }
+    } catch (e) { /* the sign-out still goes ahead */ }
+    fetch('./api/admin?action=user-logout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok && !!(j && j.ok) }; }); })
+      .then(function (res) {
+        if (!res.ok) throw new Error('logout');
+        // This device no longer holds a session, so the state derived from it
+        // goes. The name records stay: they belong to each account, and the
+        // next sign-in has to find its own name without being asked again.
+        dropLS(ACCT_LS);
+        dropLS('daftar.suggest.v1');
+        location.reload();
+      })
+      .catch(function () {
+        // Never pretend it worked: the session is still there.
+        out.disabled = false;
+        if (err) {
+          err.textContent = 'مش عارف أسجّل خروج دلوقتي. اتأكد من النت وجرّب تاني.';
+          err.hidden = false;
+        }
+      });
+  }
 
   /* ---------------- chat suggestions, per subject ---------------- */
 
@@ -2499,6 +2614,21 @@ svg{display:block}
     syncSubjects();
     paintHome();
     whoAmI();
+    var avBtn = $('homeAvatar');
+    if (avBtn) {
+      avBtn.addEventListener('click', function () { sheetOpen(); });
+      avBtn.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sheetOpen(); }
+      });
+    }
+    var sheet = $('acctSheet');
+    if (sheet) {
+      sheet.addEventListener('click', function (e) { if (e.target === sheet) sheetClose(); });
+    }
+    var cancelBtn = $('sheetCancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', sheetClose);
+    var outBtn = $('sheetOut');
+    if (outBtn) outBtn.addEventListener('click', signOut);
     salawatAt = Date.now();
     // Every ~5 minutes, and only while the tab is visible, so time in the
     // background does not build up a reminder.
