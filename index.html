@@ -2070,6 +2070,35 @@ svg{display:block}
     return String(n || '').trim().split(/\s+/)[0] || '';
   }
 
+  /* The name belongs to the Google account, not to the phone. Two people can
+     sign in on the same device, so every name and every "already asked" mark
+     is stored under that account's own key. */
+  var NAME_LS = 'daftar.name';              // the old device-wide value, kept only to move it
+  var NAME_MOVED = 'daftar.name.moved.v1';  // the move happens once per device
+  var ACCT_LS = 'daftar.acct.v1';           // the account signed in last, for offline starts
+
+  function readLS(k) {
+    try { return localStorage.getItem(k) || ''; } catch (e) { return ''; }
+  }
+  function writeLS(k, v) {
+    try { localStorage.setItem(k, v); } catch (e) { /* private mode */ }
+  }
+  function dropLS(k) {
+    try { localStorage.removeItem(k); } catch (e) { /* private mode */ }
+  }
+  function nameKey(email) { return email ? 'daftar.name.u.' + email : NAME_LS; }
+  function seenKey(email) { return email ? 'daftar.nameSeen.u.' + email : 'daftar.nameSeen'; }
+
+  // Keeps the server's copy in step with this account, so the next device
+  // (and the next load) already knows the name.
+  function pushName(v) {
+    fetch('./api/admin?action=name', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: v }),
+    }).catch(function () {});
+  }
+
   function paintWho(name) {
     name = firstName(name);
     if (!name) return false;
@@ -2084,6 +2113,7 @@ svg{display:block}
   function askName() {
     var sc = document.querySelector('#s-home .scroll');
     if (!sc || $('nameAsk')) return;
+    writeLS(seenKey(acctEmail), '1');
     var d = document.createElement('div');
     d.className = 'card';
     d.id = 'nameAsk';
@@ -2101,13 +2131,10 @@ svg{display:block}
       ok.addEventListener('click', function () {
         var v = String(inp.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
         if (!v) { inp.focus(); return; }
-        try { localStorage.setItem('daftar.name', v); } catch (e) {}
+        writeLS(nameKey(acctEmail), v);
+        writeLS(seenKey(acctEmail), '1');
         paintWho(v);
-        fetch('./api/admin?action=name', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ name: v }),
-        }).catch(function () {});
+        pushName(v);
       });
     }
     if (inp) {
@@ -2117,22 +2144,45 @@ svg{display:block}
     }
   }
 
+  var acctEmail = '';
+
   function whoAmI() {
-    var saved = '';
-    try { saved = localStorage.getItem('daftar.name') || ''; } catch (e) {}
     fetch('./api/admin?action=me')
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        var n = firstName(j && j.user && j.user.name);
-        if (n) {
-          try { localStorage.setItem('daftar.name', n); } catch (e) {}
-          paintWho(n);
+        var u = (j && j.user) || {};
+        acctEmail = String(u.email || '').trim().toLowerCase();
+        if (acctEmail) writeLS(ACCT_LS, acctEmail);
+        var key = nameKey(acctEmail);
+        var server = firstName(u.name);
+        var legacy = firstName(readLS(NAME_LS));
+        if (server) {
+          writeLS(key, server);
+          // The old device-wide value is this account's own, so it can go.
+          if (legacy && legacy === server) dropLS(NAME_LS);
+          paintWho(server);
           return;
         }
-        if (saved) { paintWho(saved); return; }
+        var own = firstName(readLS(key));
+        if (own) { paintWho(own); pushName(own); return; }
+        // Someone typed a name on this device before names were per account.
+        // Give it to whoever is signed in now, once, rather than ask again.
+        if (legacy && !readLS(NAME_MOVED)) {
+          writeLS(NAME_MOVED, '1');
+          dropLS(NAME_LS);
+          writeLS(key, legacy);
+          pushName(legacy);
+          paintWho(legacy);
+          return;
+        }
         askName();
       })
-      .catch(function () { if (saved) paintWho(saved); else askName(); });
+      .catch(function () {
+        // Offline: show the last account's own name, never a different one.
+        acctEmail = readLS(ACCT_LS);
+        var own = firstName(readLS(nameKey(acctEmail)));
+        if (own) paintWho(own); else askName();
+      });
   }
   window.daftarWho = whoAmI;
 
