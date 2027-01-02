@@ -47,6 +47,11 @@ const LIMITS = {
   suggest: { n: 8, ms: 60000 },
 };
 
+// A second, much looser ceiling per network address. A class on one campus
+// Wi-Fi must never feel this; it is only here so one machine cannot hammer the
+// model key. The real per-minute limits above count the account, not the IP.
+const NET_LIMITS = { ask: 400, example: 300, solve: 300, quiz: 120, ocr: 120, summarize: 200, suggest: 160 };
+
 // Daily allowances. Per person, then a project-wide safety cap.
 const USER_DAY_LIMIT = Number(process.env.ASK_USER_DAY_LIMIT || 40);
 const GLOBAL_DAY_LIMIT = Number(process.env.ASK_GLOBAL_DAY_LIMIT || 1200);
@@ -147,7 +152,7 @@ async function bumpUsage(mod, sub) {
 // ---------------------------------------------------------------- prompts
 
 const STYLE =
-  'أنت مساعد دراسي لطلبة كلية التجارة، جامعة قنا. اللغة: عربي مصري بسيط وواضح. الطالب في سنة تانية. اشرح بجمل قصيرة.';
+  'أنت مساعد دراسي لطلبة كلية التجارة، جامعة قنا. اللغة: عربي مصري بسيط وواضح. الطالب في سنة أولى. اشرح بجمل قصيرة.';
 
 const GROUND = [
   'قواعد صارمة:',
@@ -578,12 +583,8 @@ module.exports = async (req, res) => {
   const mode = str(data.mode, 20).toLowerCase() || 'ask';
   if (MODES.indexOf(mode) < 0) return json(res, 400, { error: 'unknown_mode' });
 
-  const lim = LIMITS[mode] || LIMITS.ask;
-  if (!allow(ip, mode, lim.n, lim.ms)) {
-    return json(res, 429, { error: 'too_many', detail: 'استنى شوية وجرّب تاني.' });
-  }
-
-  // Who is asking. No session, no model call: the key is not a public tap.
+  // Who is asking comes first, so the throttle counts the person and not the
+  // network they happen to share with the rest of their class.
   const mod = getNotesModule();
   if (!mod || typeof mod.userSubFromRequest !== 'function') {
     return json(res, 503, { error: 'auth_unavailable', detail: 'السيرفر لسه بيجهّز. جرّب تاني بعد شوية.' });
@@ -591,6 +592,20 @@ module.exports = async (req, res) => {
   const sub = mod.userSubFromRequest(req);
   if (!sub) {
     return json(res, 401, { error: 'unauthorized', detail: 'لازم تسجّل دخول بحساب جوجل الأول.' });
+  }
+
+  const lim = LIMITS[mode] || LIMITS.ask;
+  if (!allow(sub, mode, lim.n, lim.ms)) {
+    return json(res, 429, {
+      error: 'too_many',
+      detail: 'استنى دقيقة وجرّب تاني. ده تنظيم للسرعة عشان كل الناس تلاقي دورها، مش مشكلة في حسابك.',
+    });
+  }
+  if (!allow('net:' + ip, mode, NET_LIMITS[mode] || 400, lim.ms)) {
+    return json(res, 429, {
+      error: 'too_many_net',
+      detail: 'النت اللي انت عليه مستخدم التطبيق بشكل كبير دلوقتي. جرّب بعد دقيقة.',
+    });
   }
 
   // Daily allowance, per person and for the project as a whole.
@@ -638,7 +653,15 @@ module.exports = async (req, res) => {
       const answer = typeof j.answer === 'string' && j.answer.trim() ? j.answer.trim() : out.text;
       const source = typeof j.source === 'string' && j.source.trim() ? j.source.trim() : null;
       console.log(`${mode} ok model=${out.model} ms=${Date.now() - started} notes=${sources.length}`);
-      return json(res, 200, { ok: true, mode, answer, source, model: out.model });
+      // No material for this subject: the answer is general knowledge, and the
+      // student is told so instead of being left to think it came from his notes.
+      return json(res, 200, {
+        ok: true, mode, answer, source, model: out.model,
+        noNotes: sources.length === 0,
+        note: sources.length === 0
+          ? 'المادة دي مفيهاش مذكرات مرفوعة لسه، فالإجابة دي من المعلومات العامة مش من مذكراتك.'
+          : null,
+      });
     }
 
     if (mode === 'solve') {
@@ -671,6 +694,10 @@ module.exports = async (req, res) => {
         answer: str(j.answer, 600),
         source: str(j.source, 120) || null,
         model: out.model,
+        noNotes: sources.length === 0,
+        note: sources.length === 0
+          ? 'المادة دي مفيهاش مذكرات مرفوعة لسه، فالحل ده من المعلومات العامة مش من مذكراتك.'
+          : null,
       });
     }
 
@@ -782,10 +809,12 @@ module.exports = async (req, res) => {
         detail: `الموديل مشغول أو حصته خلصت دلوقتي. جرّب تاني بعد دقيقة، ولو فضل كده يبقى الحصة بترجع ${RESET_LABEL}.`,
       });
     }
+    // The technical text goes to the log, never to the student: it is English,
+    // it names models and status codes, and it helps nobody on a phone.
     const friendly =
       e.name === 'TimeoutError' || /timeout|aborted/i.test(String(e.message))
         ? 'خد وقت أطول من المسموح. جرّب تاني، ولو حصل تاني جرّب سؤال أقصر.'
-        : e.message;
+        : 'حصلت مشكلة. جرّب تاني.';
     return json(res, status, { error: 'model_error', detail: friendly });
   }
 };

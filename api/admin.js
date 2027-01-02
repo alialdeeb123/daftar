@@ -30,6 +30,18 @@ const MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-fl
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
 const USER_COOKIE = 'daftar_user';
 const USERS_PATH = 'users/daftar-users.json';
+const FEEDBACK_PATH = 'feedback/daftar-feedback.json';
+
+// A student can send a handful of reports an hour, not a stream.
+const fbHits = new Map();
+function feedbackAllowed(sub) {
+  const now = Date.now();
+  const rec = fbHits.get(sub) || { n: 0, t: now };
+  if (now - rec.t > 60 * 60 * 1000) { rec.n = 0; rec.t = now; }
+  rec.n += 1;
+  fbHits.set(sub, rec);
+  return rec.n <= 8;
+}
 const JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 
 // ---------------------------------------------------------------- helpers
@@ -93,13 +105,28 @@ function clientIp(req) {
 }
 
 const loginHits = new Map();
+// Sign-ins are counted per account where we know it, and the network ceiling is
+// wide enough for a whole class signing up in one lecture hall.
+const LOGIN_PER_NET = 80;
+const LOGIN_PER_ACCOUNT = 20;
+
 function loginAllowed(ip) {
   const now = Date.now();
   const rec = loginHits.get(ip) || { n: 0, t: now };
   if (now - rec.t > 10 * 60 * 1000) { rec.n = 0; rec.t = now; }
   rec.n += 1;
   loginHits.set(ip, rec);
-  return rec.n <= 15;
+  return rec.n <= LOGIN_PER_NET;
+}
+
+const subHits = new Map();
+function loginAllowedFor(sub) {
+  const now = Date.now();
+  const rec = subHits.get(sub) || { n: 0, t: now };
+  if (now - rec.t > 10 * 60 * 1000) { rec.n = 0; rec.t = now; }
+  rec.n += 1;
+  subHits.set(sub, rec);
+  return rec.n <= LOGIN_PER_ACCOUNT;
 }
 
 // ---------------------------------------------------------------- blob store
@@ -705,7 +732,12 @@ module.exports = async function handler(req, res) {
     if (method !== 'POST') return json(res, 405, { error: 'method' });
     if (!PASSWORD) return json(res, 500, { error: 'no_password' });
     const ip = clientIp(req);
-    if (!loginAllowed(ip)) return json(res, 429, { error: 'too_many' });
+    if (!loginAllowed(ip)) {
+      return json(res, 429, {
+        error: 'too_many',
+        detail: 'ناس كتير بتسجّل دخول من الشبكة دي في نفس اللحظة. استنى دقيقة وجرّب تاني.',
+      });
+    }
     const body = await readBody(req);
     if (!body || typeof body.password !== 'string') return json(res, 400, { error: 'bad_request' });
     if (!same(body.password.trim(), PASSWORD)) {
@@ -822,7 +854,13 @@ module.exports = async function handler(req, res) {
       payload = await verifyGoogleIdToken(body.credential);
     } catch (e) {
       console.error('google auth failed: ' + e.message);
-      return json(res, 401, { error: 'bad_token', detail: e.message });
+      return json(res, 401, { error: 'bad_token', detail: 'الدخول ماكملش. جرّب تاني.' });
+    }
+    if (!loginAllowedFor(payload.sub)) {
+      return json(res, 429, {
+        error: 'too_many_account',
+        detail: 'الحساب ده بيسجّل دخول كتير في وقت قصير. استنى شوية وجرّب تاني.',
+      });
     }
     try {
       await recordUser(payload);
@@ -841,6 +879,60 @@ module.exports = async function handler(req, res) {
   if (action === 'user-logout') {
     res.setHeader('set-cookie', USER_COOKIE + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
     return json(res, 200, { ok: true });
+  }
+
+  // A student reports a problem from inside the app. It lands in the store the
+  // admin page reads; no email, no third party.
+  if (action === 'feedback') {
+    if (method !== 'POST') return json(res, 405, { error: 'method' });
+    const sub = userSubFromRequest(req);
+    if (!sub) return json(res, 401, { error: 'no_user' });
+    if (!feedbackAllowed(sub)) {
+      return json(res, 429, { error: 'too_many', detail: 'وصلتنا رسايل كتير منك دلوقتي. جرّب بعد شوية.' });
+    }
+    const body = await readBody(req);
+    if (!body) return json(res, 400, { error: 'bad_request' });
+    const message = String(body.message || '').trim().replace(/\s+/g, ' ').slice(0, 800);
+    if (!message) return json(res, 400, { error: 'empty' });
+    const entry = {
+      at: new Date().toISOString(),
+      sub,
+      name: String(body.name || '').trim().slice(0, 60),
+      email: '',
+      where: String(body.where || '').trim().slice(0, 80),
+      last: String(body.last || '').trim().slice(0, 300),
+      message,
+      ua: String((req.headers && req.headers['user-agent']) || '').slice(0, 120),
+    };
+    try {
+      const doc = await readUsers();
+      const u = doc.users.find((x) => x.sub === sub);
+      if (u) entry.email = u.email || '';
+    } catch (e) { /* the report still goes in */ }
+    try {
+      const raw = await blobReadText(FEEDBACK_PATH, 8000);
+      let list = [];
+      try { list = raw ? (JSON.parse(raw).items || []) : []; } catch (e) { list = []; }
+      list.unshift(entry);
+      await blobWriteText(FEEDBACK_PATH, JSON.stringify({ v: 1, items: list.slice(0, 200) }));
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      console.error('feedback write failed: ' + e.message);
+      return json(res, 503, { error: 'storage', detail: 'مش قادر أوصل للسيرفر دلوقتي. جرّب تاني.' });
+    }
+  }
+
+  // The admin page lists them. Password session only: these are students' words.
+  if (action === 'feedback-list') {
+    if (!isAuthed(req)) return json(res, 401, { error: 'unauthorized' });
+    try {
+      const raw = await blobReadText(FEEDBACK_PATH, 8000);
+      let items = [];
+      try { items = raw ? (JSON.parse(raw).items || []) : []; } catch (e) { items = []; }
+      return json(res, 200, { ok: true, items: items.slice(0, 100) });
+    } catch (e) {
+      return json(res, 200, { ok: false, items: [], why: String(e.message || 'error').slice(0, 80) });
+    }
   }
 
   // Public: years, subjects and the subject-screen buttons.
