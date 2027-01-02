@@ -2114,24 +2114,21 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     return String(n || '').trim().split(/\s+/)[0] || '';
   }
 
-  /* The name belongs to the Google account, not to the phone. Two people can
-     sign in on the same device, so every name and every "already asked" mark
-     is stored under that account's own key. */
-  var NAME_LS = 'daftar.name';              // the old device-wide value, kept only to move it
-  var NAME_MOVED = 'daftar.name.moved.v1';  // the move happens once per device
-  var ACCT_LS = 'daftar.acct.v1';           // the account signed in last, for offline starts
-
-  function readLS(k) {
-    try { return localStorage.getItem(k) || ''; } catch (e) { return ''; }
-  }
-  function writeLS(k, v) {
-    try { localStorage.setItem(k, v); } catch (e) { /* private mode */ }
-  }
+  /* The name lives on the server, one per account, and it is only ever the one
+     the person typed. Nothing about it is kept on the device: a name typed on
+     one phone shows up on the next, and a new account is asked on every device. */
   function dropLS(k) {
     try { localStorage.removeItem(k); } catch (e) { /* private mode */ }
   }
-  function nameKey(email) { return email ? 'daftar.name.u.' + email : NAME_LS; }
-  function seenKey(email) { return email ? 'daftar.nameSeen.u.' + email : 'daftar.nameSeen'; }
+
+  // Older builds kept a name on the device. It must never paint again.
+  function dropStaleNames() {
+    try {
+      Object.keys(localStorage).forEach(function (k) {
+        if (k.indexOf('daftar.name') === 0 || k === 'daftar.acct.v1') localStorage.removeItem(k);
+      });
+    } catch (e) { /* private mode */ }
+  }
 
   // Keeps the server's copy in step with this account, so the next device
   // (and the next load) already knows the name.
@@ -2158,7 +2155,6 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function askName() {
     var sc = document.querySelector('#s-home .scroll');
     if (!sc || $('nameAsk')) return;
-    writeLS(seenKey(acctEmail), '1');
     var d = document.createElement('div');
     d.className = 'card';
     d.id = 'nameAsk';
@@ -2176,8 +2172,6 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       ok.addEventListener('click', function () {
         var v = String(inp.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
         if (!v) { inp.focus(); return; }
-        writeLS(nameKey(acctEmail), v);
-        writeLS(seenKey(acctEmail), '1');
         paintWho(v);
         pushName(v);
       });
@@ -2196,41 +2190,15 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       .then(function (r) { return r.json(); })
       .then(function (j) {
         var u = (j && j.user) || {};
-        // Nobody is signed in yet: there is no one to name, and the gate is up.
-        if (!u.email) return;
-        acctEmail = String(u.email || '').trim().toLowerCase();
-        if (acctEmail) writeLS(ACCT_LS, acctEmail);
-        var key = nameKey(acctEmail);
+        // Nobody is signed in yet: the gate is up and there is no one to name.
+        if (!u.email) { acctEmail = ''; return; }
+        acctEmail = String(u.email).trim().toLowerCase();
         var server = firstName(u.name);
-        var legacy = firstName(readLS(NAME_LS));
-        if (server) {
-          writeLS(key, server);
-          // The old device-wide value is this account's own, so it can go.
-          if (legacy && legacy === server) dropLS(NAME_LS);
-          paintWho(server);
-          return;
-        }
-        var own = firstName(readLS(key));
-        if (own) { paintWho(own); pushName(own); return; }
-        // Someone typed a name on this device before names were per account.
-        // Give it to whoever is signed in now, once, rather than ask again.
-        if (legacy && !readLS(NAME_MOVED)) {
-          writeLS(NAME_MOVED, '1');
-          dropLS(NAME_LS);
-          writeLS(key, legacy);
-          pushName(legacy);
-          paintWho(legacy);
-          return;
-        }
+        if (server) { paintWho(server); return; }
+        // This account has typed no name yet, on any device: ask.
         askName();
       })
-      .catch(function () {
-        // Offline: show the last account's own name, never a different one.
-        acctEmail = readLS(ACCT_LS);
-        if (!acctEmail) return;                 // no session on this device: nothing to ask
-        var own = firstName(readLS(nameKey(acctEmail)));
-        if (own) paintWho(own); else askName();
-      });
+      .catch(function () { /* offline: show nothing rather than guess a name */ });
   }
   window.daftarWho = whoAmI;
 
@@ -2284,10 +2252,8 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok && !!(j && j.ok) }; }); })
       .then(function (res) {
         if (!res.ok) throw new Error('logout');
-        // This device no longer holds a session, so the state derived from it
-        // goes. The name records stay: they belong to each account, and the
-        // next sign-in has to find its own name without being asked again.
-        dropLS(ACCT_LS);
+        // This device no longer holds a session, so what was derived from it
+        // goes. The name is on the server, per account, and is untouched.
         dropLS('daftar.suggest.v1');
         location.reload();
       })
@@ -2613,6 +2579,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     });
     syncSubjects();
     paintHome();
+    dropStaleNames();
     whoAmI();
     var avBtn = $('homeAvatar');
     if (avBtn) {
