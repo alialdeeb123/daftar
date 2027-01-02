@@ -548,6 +548,14 @@ svg{display:block}
 #gate #gbtn{display:flex;justify-content:center;min-height:44px}
 #gate .gnote{margin:14px 0 0;font-size:11.5px;color:var(--ink-3);font-weight:600}
 </style>
+<!-- PWA: lets the app be installed on the phone -->
+<link rel="manifest" href="/manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="دفتر">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 </head>
 <body>
 <div class="app" id="app">
@@ -1670,6 +1678,14 @@ svg{display:block}
     })
     .catch(function () { close(); });
 })();
+</script>
+<script>
+/* PWA: register the service worker (installable app + opens offline). */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  });
+}
 </script>
 </body>
 </html>

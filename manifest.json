@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "دفتر — مساعد المذاكرة لكلية التجارة",
+  "short_name": "دفتر",
+  "description": "مساعد مذاكرة لكلية التجارة: اسأل في أي مادة وهو يجاوب من مذكراتك وكتبك.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#FAF7F1",
+  "theme_color": "#0B6B5F",
+  "categories": ["education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
