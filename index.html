@@ -119,7 +119,8 @@ svg{display:block}
 .chip.on.teal{background:var(--teal);border-color:var(--teal)}
 
 /* subject grid */
-.subjects{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.subjects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.subject{min-width:0}
 .subject{
   display:flex;align-items:center;gap:10px;text-align:start;
   background:var(--card);border:1px solid var(--line);
@@ -131,7 +132,7 @@ svg{display:block}
   display:grid;place-items:center;background:var(--teal-soft-2);color:var(--teal);
 }
 .subject .t{min-width:0}
-.subject .t b{display:block;font-size:12.5px;font-weight:800;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subject .t b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:12.5px;font-weight:800;line-height:1.3;overflow:hidden}
 .subject .t span{display:block;font-size:10.5px;color:var(--ink-3);font-weight:600}
 .subject.on{border-color:var(--teal);background:var(--teal-soft-2);box-shadow:0 0 0 3px rgba(11,107,95,.08)}
 .subject.on .ic{background:var(--teal);color:#fff}
@@ -174,7 +175,8 @@ svg{display:block}
 }
 
 /* quick actions */
-.qa{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.qa{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.qa-card{min-width:0}
 .qa-card{
   text-align:start;background:var(--card);border:1px solid var(--line);
   border-radius:var(--r-l);padding:13px;box-shadow:var(--shadow-s);
@@ -522,6 +524,9 @@ svg{display:block}
 
 .quickrow{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px;padding-inline:2px;scrollbar-width:none}
 .quickrow::-webkit-scrollbar{display:none}
+/* the subject's own suggestions wrap instead of running off the edge */
+#chatQuick{flex-wrap:wrap;overflow:visible}
+#chatQuick button{white-space:normal;text-align:start;max-width:100%;line-height:1.5}
 .quickrow button{
   flex:none;font-size:11px;font-weight:800;color:var(--teal-d);
   background:var(--teal-soft);border:1px solid #CDE5DE;
@@ -541,12 +546,29 @@ svg{display:block}
 
 #gate{position:fixed;inset:0;z-index:60;background:var(--paper);display:flex;align-items:center;justify-content:center;padding:22px}
 #gate[hidden]{display:none}
-#gate .gate-card{width:100%;max-width:330px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--shadow-l);padding:26px 20px}
+#gate .gate-card{width:100%;max-width:340px;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--shadow-l);padding:26px 20px}
 #gate .glogo{width:54px;height:54px;border-radius:17px;background:var(--teal);color:#fff;display:flex;align-items:center;justify-content:center;font-size:25px;font-weight:800;margin:0 auto 12px}
 #gate h1{margin:0 0 6px;font-size:22px}
 #gate p{margin:0 0 16px;font-size:12.5px;color:var(--ink-2);font-weight:600;line-height:1.75}
-#gate #gbtn{display:flex;justify-content:center;min-height:44px}
+#gate #gbtn{display:flex;justify-content:center;min-height:44px;max-width:100%;overflow:hidden}
+#gate #gbtn iframe{max-width:100%}
 #gate .gnote{margin:14px 0 0;font-size:11.5px;color:var(--ink-3);font-weight:600}
+[hidden]{display:none!important}
+
+/* a small, dismissible prayer reminder: top of the screen, away from the
+   composer and the nav, and only while the app is open and visible */
+#salawat{
+  position:fixed;bottom:calc(var(--nav-h) + 12px);left:50%;
+  transform:translate(-50%,12px);
+  z-index:45;max-width:calc(100% - 32px);
+  background:rgba(11,107,95,.97);color:#F2FBF8;
+  border:1px solid rgba(255,255,255,.18);border-radius:999px;
+  padding:9px 16px;font-size:12px;font-weight:800;
+  box-shadow:0 10px 24px -14px rgba(11,107,95,.95);
+  opacity:0;pointer-events:none;white-space:nowrap;cursor:pointer;
+  transition:opacity .25s ease,transform .25s ease;
+}
+#salawat.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 </style>
 <!-- PWA: lets the app be installed on the phone -->
 <link rel="manifest" href="/manifest.json">
@@ -573,12 +595,12 @@ svg{display:block}
   <!-- ============================= HOME ============================= -->
   <section class="screen" id="s-home" data-route="home">
     <div class="topbar">
-      <div class="avatar">ع</div>
+      <div class="avatar" id="homeAvatar">د</div>
       <div class="hello">
-        <div class="kicker">دفتر • الجمعة ١ يناير • كلية التجارة جامعة قنا</div>
-        <h1>إزيك يا علي</h1>
+        <div class="kicker" id="homeKicker">دفتر • كلية التجارة جامعة قنا</div>
+        <h1 id="homeGreet">أهلاً بيك</h1>
       </div>
-      <button class="icon-btn dot-badge" aria-label="التنبيهات">
+      <button class="icon-btn" aria-label="التنبيهات">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
       </button>
     </div>
@@ -586,37 +608,15 @@ svg{display:block}
     <div class="scroll">
       <div class="sec-head" style="margin-top:6px">
         <h2>السنة الدراسية</h2>
-        <span class="sec-sub">تانية تجارة</span>
+        <span class="sec-sub" id="yearName"></span>
       </div>
-      <div class="chiprow" id="years">
-        <button class="chip">سنة أولى</button>
-        <button class="chip on">سنة تانية</button>
-        <button class="chip">سنة تالتة</button>
-        <button class="chip">سنة رابعة</button>
-      </div>
+      <div class="chiprow" id="years"></div>
 
       <div class="sec-head">
         <h2>المواد</h2>
         <a class="link" href="#home" id="allSubjects">كل المواد</a>
       </div>
-      <div class="subjects" id="subjects">
-        <button class="subject on">
-          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 3-3 6 5"/><path d="M3 21h18"/></svg></span>
-          <span class="t"><b>اقتصاد جزئي</b><span>محاضرتين متاحين</span></span>
-        </button>
-        <button class="subject">
-          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h4"/></svg></span>
-          <span class="t"><b>محاسبة مالية</b><span>قريب</span></span>
-        </button>
-        <button class="subject">
-          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 14v3M12 10v7M16 6v11"/></svg></span>
-          <span class="t"><b>إحصاء</b><span>قريب</span></span>
-        </button>
-        <button class="subject">
-          <span class="ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/></svg></span>
-          <span class="t"><b>إدارة أعمال</b><span>قريب</span></span>
-        </button>
-      </div>
+      <div class="subjects" id="subjects"><p class="note" style="grid-column:1 / -1;margin:0">بنجيب موادك…</p></div>
 
       <div class="ask">
         <div class="ask-label">
@@ -631,13 +631,13 @@ svg{display:block}
           </button>
         </div>
         <div class="suggest">
-          <button data-goto="solve">اشرحلي المرونة بمثال من السوق</button>
-          <button data-goto="solve">حل مسألة توازن</button>
+          <button data-ask="اشرحلي المرونة السعرية للطلب بمثال من السوق المصري">اشرحلي المرونة بمثال من السوق</button>
+          <button data-solve-fill="الطلب على سلعة Qd = 100 − 2P والعرض Qs = 20 + 2P. احسب سعر وكمية التوازن.">حل مسألة توازن</button>
         </div>
       </div>
 
       <div class="qa">
-        <button class="qa-card" data-goto="solve">
+        <button class="qa-card" data-goto="solve" data-mode-on-open="solve">
           <span class="ic teal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h10M4 19h7"/></svg></span>
           <b>حل مسألة<br>خطوة بخطوة</b>
           <span>واقولك غلطت فين</span>
@@ -652,40 +652,39 @@ svg{display:block}
           <b>امتحنّي<br>على المنهج</b>
           <span>أسئلة على نمط الكلية</span>
         </button>
-        <button class="qa-card" data-goto="solve">
+        <button class="qa-card" data-goto="solve" data-mode-on-open="example">
           <span class="ic blue"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9V15h7v-1.1A6 6 0 0 0 12 3z"/></svg></span>
           <b>اشرحلي<br>بمثال واقعي</b>
           <span>من الحياة اليومية</span>
         </button>
       </div>
 
-      <div class="sec-head">
+      <div class="sec-head" id="examHead" hidden>
         <h2>امتحانك الجاي</h2>
-        <span class="pill amber">فاضل ٨ أيام</span>
+        <span class="pill amber" id="examDays">—</span>
       </div>
-      <div class="cont">
+      <div class="cont" id="examCard" data-goto="practice" hidden>
         <div class="thumb">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/></svg>
         </div>
         <div class="b">
-          <b>اقتصاد جزئي • السبت ٩ يناير</b>
-          <span>١–٤ بعد الضهر • ذاكرت ٣ من ٧ دروس</span>
-          <div class="bar"><i style="width:43%"></i></div>
+          <b id="examTitle">—</b>
+          <span id="examSub">—</span>
+          <div class="bar"><i id="examBar" style="width:0%"></i></div>
         </div>
         <span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></span>
       </div>
 
-      <div class="sec-head">
+      <div class="sec-head" id="contHead" hidden>
         <h2>كمّل من حيث ما وقفت</h2>
       </div>
-      <div class="cont">
+      <div class="cont" id="contCard" data-goto="chat" hidden>
         <div class="thumb" style="background:var(--teal-soft);color:var(--teal)">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v18H6.5A2.5 2.5 0 0 1 4 18.5z"/><path d="M8 7h7M8 11h7"/></svg>
         </div>
         <div class="b">
-          <b>المرونة السعرية للطلب</b>
-          <span>محاضرة ٤ • وقفت عند مثال الإيراد الكلي</span>
-          <div class="bar"><i style="width:62%"></i></div>
+          <b id="contTitle">—</b>
+          <span id="contSub">—</span>
         </div>
         <span class="go"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></span>
       </div>
@@ -700,7 +699,7 @@ svg{display:block}
       </button>
       <div class="t">
         <b id="subjTitle">اقتصاد جزئي</b>
-        <span>سنة تانية • مذكرات المادة والأسئلة</span>
+        <span>مذكرات المادة والأسئلة</span>
       </div>
       <span class="pill" id="subjCount">٠ مذكرة</span>
     </div>
@@ -747,7 +746,7 @@ svg{display:block}
           اقتصاد جزئي
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
         </b>
-        <span>سنة تانية • شرح وأمثلة، والمصدر بيظهر تحت الإجابة</span>
+        <span>شرح وأمثلة، والمصدر بيظهر تحت الإجابة</span>
       </div>
       <button class="icon-btn" aria-label="خيارات المحادثة">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>
@@ -764,11 +763,7 @@ svg{display:block}
     </div>
 
     <div class="composer">
-      <div class="quickrow">
-        <button>امتحنّي على المرونة</button>
-        <button>لخّص المحاضرة دي</button>
-        <button>اشرح بمثال تاني</button>
-      </div>
+      <div class="quickrow" id="chatQuick"></div>
       <div class="box">
         <input placeholder="اكتب سؤالك في اقتصاد جزئي..." />
         <button class="send" aria-label="ابعت">
@@ -778,105 +773,47 @@ svg{display:block}
     </div>
   </section>
 
-  <!-- ============================= SOLVE ============================= -->
+  <!-- ============================= SOLVE / EXAMPLE ============================= -->
   <section class="screen has-composer" id="s-solve" data-route="solve">
     <div class="pagetop">
       <button class="icon-btn ghost" data-goto="home" aria-label="رجوع">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </button>
       <div class="t">
-        <b>حل مسألة خطوة بخطوة</b>
-        <span>اقتصاد جزئي • سنة تانية</span>
+        <b id="solveTitle">حل مسألة خطوة بخطوة</b>
+        <span id="solveSub">اقتصاد جزئي</span>
       </div>
-      <span class="pill grey">مسألة</span>
+      <span class="pill grey" id="solvePill">مسألة</span>
+    </div>
+
+    <div class="chiprow" id="solveModes" style="margin:0;padding-inline:18px">
+      <button class="chip on" data-mode="solve" type="button">مسألة</button>
+      <button class="chip" data-mode="example" type="button">مثال واقعي</button>
     </div>
 
     <div class="scroll">
-      <div class="q-bubble">
-        <span class="who">إنت</span>
-        <p>الطلب على سلعة معطى بالمعادلة:</p>
-        <div class="qf">Qd = 100 − 2P</div>
-        <p>والعرض:</p>
-        <div class="qf">Qs = 20 + 2P</div>
-        <p>حلّيتها وطلعلي السعر ٣٠ جنيه، الدكتور قالي غلط. أعرف غلطت فين؟</p>
+      <div class="card" id="solveIntro" style="padding:14px;margin-top:12px">
+        <div class="st" id="solveIntroT">اكتب المسألة أو صوّرها</div>
+        <p class="lede" id="solveIntroP" style="margin:6px 0 0">اكتب المسألة زي ما هي في الكشكول، بالمعادلات والأرقام. ولو انت حلّيتها وطلعلك رقم غلط، حط حلك معاها وأنا أقولك غلطت فين.</p>
       </div>
 
-      <div class="ai-head">
-        <span class="mark">د</span>
-        <b>دفتر</b>
-        <span>• بيحل معاك</span>
-      </div>
-
-      <div class="card answer">
-        <h3>سعر التوازن والكمية المتوازنة</h3>
-        <p class="lede">السوق بيستقر لما الكمية المطلوبة تساوي الكمية المعروضة. خلّينا نمشي خطوة خطوة.</p>
-
-        <div class="errbanner">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 17h.01"/></svg>
-          <span>الغلطة في الخطوة ٣: <b>جمعت ٢٠ على ١٠٠</b> بدل ما تطرحها</span>
-        </div>
-
-        <ol class="steps">
-          <li class="step">
-            <span class="n">١</span>
-            <div class="st">نكتب شرط التوازن</div>
-            <div class="sd">التوازن معناه <b>الكمية المطلوبة = الكمية المعروضة</b>.</div>
-            <div class="formula">Qd = Qs</div>
-          </li>
-          <li class="step">
-            <span class="n">٢</span>
-            <div class="st">نعوّض بالمعادلتين</div>
-            <div class="sd">بنحط اللي على يمين كل معادلة مكانها.</div>
-            <div class="formula">100 − 2P = 20 + 2P</div>
-          </li>
-          <li class="step bad">
-            <span class="n">٣</span>
-            <div class="st">نجمّع الحدود المتشابهة <span class="pill red">هنا الغلط</span></div>
-            <div class="sd">إنت كتبت <b>4P = 120</b>، وده معناه إنك جمعت ١٠٠ + ٢٠. الصح إنك تنقل الـ ٢٠ للناحية التانية <b>بإشارة سالبة</b>.</div>
-            <div class="formula"><span class="bad">4P = 120</span> &nbsp;✗ &nbsp;→&nbsp; 100 − 20 = 80 &nbsp;→&nbsp; <span class="hl">4P = 80</span></div>
-            <div class="callout bad">
-              <span class="ci"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></span>
-              <span><b>القاعدة:</b> اللي بيعدّي من ناحية لناحية بيغيّر إشارته. الـ +20 بقت −20.</span>
-            </div>
-          </li>
-          <li class="step">
-            <span class="n">٤</span>
-            <div class="st">نقسم على معامل P</div>
-            <div class="sd">بنقسم الناحيتين على ٤ عشان نطلع قيمة P لوحدها.</div>
-            <div class="formula">P = 80 ÷ 4 = <span class="hl">20</span></div>
-          </li>
-          <li class="step good">
-            <span class="n">٥</span>
-            <div class="st">نرجّع نعوّض نجيب الكمية</div>
-            <div class="sd">نعوّض في أي معادلة، والنتيجة لازم تطلع واحدة في الاتنين (ده اختبار صحتك).</div>
-            <div class="formula">Qd = 100 − 2(20) = 60 &nbsp;&nbsp;•&nbsp;&nbsp; Qs = 20 + 2(20) = 60 ✓</div>
-          </li>
-        </ol>
-
-        <div class="result-box">
-          <div class="rb">
-            <span>النتيجة النهائية</span>
-            <b>20 جنيه</b>
-            <i>سعر التوازن • الكمية المتوازنة ٦٠ وحدة</i>
-          </div>
-          <span class="tick"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-        </div>
-
-        <div class="foot">
-          <button class="btn primary" data-goto="practice">اعمل عليّا تمرين زيها</button>
-          <button class="btn">اشرح الخطوة ٣ تاني</button>
-        </div>
-      </div>
+      <div id="solveOut"></div>
     </div>
 
     <div class="composer">
+      <div class="quickrow">
+        <button type="button" id="solvePhoto">صوّر المسألة</button>
+        <button type="button" data-solve-fill="الطلب على سلعة Qd = 100 − 2P والعرض Qs = 20 + 2P. احسب سعر وكمية التوازن.">مثال: توازن السوق</button>
+        <button type="button" data-example-fill="مرونة الطلب السعرية">مثال: مرونة الطلب</button>
+      </div>
       <div class="box">
-        <input placeholder="اسأل عن خطوة أو معادلة تانية..." />
-        <button class="send" aria-label="ابعت">
+        <input id="solveInput" placeholder="اكتب المسألة…" />
+        <button class="send" id="solveSend" aria-label="ابعت">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4"/><path d="M10 6l-6 6 6 6"/></svg>
         </button>
       </div>
     </div>
+    <input type="file" id="solveFile" accept="image/*" capture="environment" hidden />
   </section>
 
   <!-- ============================= SUMMARY ============================= -->
@@ -887,173 +824,66 @@ svg{display:block}
       </button>
       <div class="t">
         <b>تلخيص محاضرة</b>
-        <span>اقتصاد جزئي • محاضرة ٤</span>
+        <span id="sumSub">اقتصاد جزئي</span>
       </div>
       <span class="pill amber">من صورة</span>
     </div>
 
     <div class="scroll">
-      <div class="upload">
+      <label class="upload" id="sumDrop" for="sumFile" style="cursor:pointer">
         <span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
         <div class="b">
           <b>ارفع صورة من الكشكول</b>
-          <span>صوّر الصفحة والدفتر يلخّصها لك</span>
-          <div class="mini"><i>JPG</i><i>PNG</i><i>PDF</i><i>٤ صور</i></div>
+          <span>صوّر الصفحة والدفتر يقراها ويلخّصها</span>
+          <div class="mini"><i>JPG</i><i>PNG</i><i>صورة واحدة</i></div>
         </div>
-      </div>
+      </label>
+      <input type="file" id="sumFile" accept="image/*" capture="environment" hidden />
 
-      <div class="photo-wrap">
-        <div class="photo">
-          <div class="rule" style="top:47px"></div>
-          <div class="rule" style="top:67px"></div>
-          <div class="rule" style="top:88px"></div>
-          <div class="rule" style="top:108px"></div>
-          <div class="rule" style="top:129px"></div>
-          <div class="rule" style="top:149px"></div>
-          <div class="rule" style="top:170px"></div>
-          <div class="mline"></div>
-          <div class="hand">
-            المرونة السعرية = ٪ تغير الكمية ÷ ٪ تغير السعر<br>
-            مرونة &gt; ١ ← طلب <span class="u">مرن</span> (كماليات)<br>
-            مرونة &lt; ١ ← طلب <span class="u">غير مرن</span> (ضروري)<br>
-            الإيراد الكلي = السعر × الكمية<br>
-            لو رفعت السعر والإيراد قل ← الطلب مرن<br>
-            مثال الدكتور: العيش مش زي الموبايل<br>
-            راجع مثال الصفحة اللي فاتت
-          </div>
-          <div class="tilt"></div>
-          <div class="scan-corner tl"></div><div class="scan-corner tr"></div>
-          <div class="scan-corner bl"></div><div class="scan-corner br"></div>
-          <div class="scanline"></div>
-        </div>
-        <div class="photo-foot">
-          <div class="fname">
-            <b>محاضرة ٤ اقتصاد</b>
-            <span>اتقرأ ٣٢ سطر • الصورة واضحة</span>
-          </div>
-          <span class="pill green">جاهز</span>
-        </div>
-      </div>
-
-      <div class="card sum">
-        <div class="st">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
-          ملخص المحاضرة
-        </div>
-        <h4>المرونة السعرية للطلب</h4>
-        <ol class="points">
-          <li>المرونة بتقيس <b>حساسية</b> الكمية المطلوبة لتغيّر السعر، مش حجم الطلب نفسه.</li>
-          <li>القانون: <b>المرونة = ٪ التغير في الكمية ÷ ٪ التغير في السعر</b>.</li>
-          <li>أكبر من ١ = طلب مرن (كماليات). أصغر من ١ = غير مرن (أكل وشرب ودوا). يساوي ١ = مرونة الوحدة.</li>
-          <li>لو الطلب مرن ورفعت السعر، <b>الإيراد الكلي يقل</b>. ولو غير مرن، الإيراد <b>يزيد</b>.</li>
-          <li>الدكتور قال إن السؤال ده بييجي كل سنة على حساب الإيراد بعد تغيير السعر.</li>
-        </ol>
-      </div>
-
-      <div class="card sum" style="margin-top:10px">
-        <div class="st" style="color:#B4761A">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v6h6"/></svg>
-          تعريفات لازم تحفظها
-        </div>
-        <div class="defs">
-          <div class="def"><b>المرونة السعرية</b><span>نسبة التغير في الكمية المطلوبة منسوبة لنسبة التغير في السعر.</span></div>
-          <div class="def"><b>سلعة كمالية</b><span>سلعة الطلب عليها حساس للسعر، لو غليت الناس بتبطّل تشتريها.</span></div>
-          <div class="def"><b>الإيراد الكلي</b><span>السعر × الكمية، وبيتحرك عكس اتجاه المرونة.</span></div>
-        </div>
-      </div>
-
-      <div class="tipcard">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:2px"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9V15h7v-1.1A6 6 0 0 0 12 3z"/></svg>
-        <span>نصيحة: في الامتحان اكتب القانون الأول قبل ما تحسب، الدكتور بيحاسب على الخطوات.</span>
-      </div>
-
-      <div class="actions2">
-        <button class="btn primary" data-goto="practice">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-          ذاكر بالكروت
-        </button>
-        <button class="btn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
-          نزّل PDF
-        </button>
-      </div>
+      <div id="sumStage"></div>
     </div>
   </section>
 
-  <!-- ============================= PRACTICE ============================= -->
+  <!-- ============================= PRACTICE (quiz) ============================= -->
   <section class="screen" id="s-practice" data-route="practice">
     <div class="pagetop">
       <button class="icon-btn ghost" data-goto="home" aria-label="رجوع">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </button>
       <div class="t">
-        <b>امتحان تجريبي</b>
-        <span>اقتصاد جزئي • على نمط امتحان الكلية</span>
+        <b>امتحنّي على المنهج</b>
+        <span id="prSub">اقتصاد جزئي</span>
       </div>
-      <span class="pill grey">١٠ أسئلة</span>
+      <span class="pill grey" id="prPill">امتحان قصير</span>
     </div>
 
-    <div class="exam-strip">
+    <div class="exam-strip" id="prStrip" hidden>
       <div class="pbar">
-        <div class="lbl"><span>سؤال <b>٣</b> من ١٠</span><span>٣٠٪</span></div>
-        <div class="bar"><i style="width:30%"></i></div>
+        <div class="lbl"><span>سؤال <b id="prNo">١</b> من <span id="prOf">٥</span></span><span id="prPct">٠٪</span></div>
+        <div class="bar"><i id="prBar" style="width:0"></i></div>
       </div>
       <div class="timer">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>
-        14:52
+        <span id="prTimer">٠:٠٠</span>
       </div>
     </div>
 
     <div class="scroll">
-      <div class="card qcard">
-        <div class="qmeta">
-          <span class="pill">اختيار من متعدد</span>
-          <span class="pill grey">درجتين</span>
+      <div class="card" id="prStart" style="padding:16px;margin-top:12px">
+        <div class="st">امتحان قصير من مذكرات المادة</div>
+        <p class="lede" style="margin:6px 0 0">الأسئلة بتتولّد من مذكرات المادة نفسها، وكل سؤال بيقولك جاي من أنهي مذكرة. جاوب وبعد كل سؤال هتشوف ليه دي الصح وجاي منين.</p>
+        <div class="chiprow" id="prSize" style="margin:12px 0 0;padding-inline:0">
+          <button class="chip on" data-n="5" type="button">٥ أسئلة</button>
+          <button class="chip" data-n="10" type="button">١٠ أسئلة</button>
         </div>
-        <p class="stem">لو سعر السلعة قل بنسبة ١٠٪ والكمية المطلوبة زادت بنسبة ٣٠٪، يبقى الطلب على السلعة دي…</p>
-
-        <div class="opts" id="opts">
-          <button class="opt right" data-opt="a">
-            <span class="k">أ</span>
-            <span class="txt">مرن، لأن نسبة تغيّر الكمية أكبر من نسبة تغيّر السعر</span>
-            <span class="mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-          </button>
-          <button class="opt wrong" data-opt="b">
-            <span class="k">ب</span>
-            <span class="txt">غير مرن، لأن الكمية زادت</span>
-            <span class="mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg></span>
-          </button>
-          <button class="opt dim" data-opt="c">
-            <span class="k">ج</span>
-            <span class="txt">مرونة الوحدة، لأن الاتنين اتغيروا</span>
-            <span class="mark"></span>
-          </button>
-          <button class="opt dim" data-opt="d">
-            <span class="k">د</span>
-            <span class="txt">مفيش مرونة، لأن السعر قل</span>
-            <span class="mark"></span>
-          </button>
-        </div>
-
-        <div class="explain">
-          <div class="eh">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
-            ليه دي الإجابة الصح
-          </div>
-          <p>المرونة بتتحسب بقسمة نسبة تغيّر الكمية على نسبة تغيّر السعر:</p>
-          <div class="formula" style="margin-top:7px">30 ÷ 10 = 3</div>
-          <p style="margin-top:8px">وأي رقم أكبر من ١ يبقى الطلب <b>مرن</b>، يعني المستهلك حساس للسعر.</p>
-          <div class="why">إجابتك (ب) بتشوف اتجاه التغيّر بس. المرونة بتقارن <b>الحجم</b> مش الاتجاه، والكمية اتغيرت ٣ أضعاف السعر.</div>
-        </div>
+        <button class="btn primary wide" id="prGo" style="margin-top:12px">ابدأ الامتحان</button>
       </div>
 
+      <div id="prBody"></div>
     </div>
 
-    <div class="sticky-cta">
-      <button class="btn primary wide">
-        السؤال اللي بعده
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4"/><path d="M10 6l-6 6 6 6"/></svg>
-      </button>
+    <div class="sticky-cta" id="prCta" hidden>
+      <button class="btn primary wide" id="prNext">السؤال اللي بعده</button>
     </div>
   </section>
 
@@ -1130,51 +960,24 @@ svg{display:block}
     });
   }
   singleSelect(document.getElementById('years'), '.chip', 'on');
-  singleSelect(document.getElementById('subjects'), '.subject', 'on');
 
   /* --- ask box --- */
   var askInput = document.getElementById('askInput');
   var askSend = document.getElementById('askSend');
-  var bubble = document.querySelector('.q-bubble');
 
+  /* The home box is a question box: it goes to the chat, which is the screen
+     that really answers from the notes. */
   function submitAsk() {
     var q = (askInput.value || '').trim();
-    if (!q) { location.hash = 'solve'; return; }
-    if (bubble) {
-      bubble.innerHTML = '<span class="who">إنت</span>';
-      bubble.appendChild(document.createTextNode(' ' + q));
-    }
+    if (!q) { location.hash = 'chat'; return; }
     askInput.value = '';
-    location.hash = 'solve';
+    location.hash = 'chat';
+    setTimeout(function () { if (window.daftarAsk) window.daftarAsk(q); }, 90);
   }
   if (askSend) askSend.addEventListener('click', submitAsk);
   if (askInput) {
     askInput.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); submitAsk(); }
-    });
-  }
-
-  /* --- practice options --- */
-  var opts = document.getElementById('opts');
-  if (opts) {
-    var answered = false;
-    opts.addEventListener('click', function (e) {
-      var btn = e.target.closest('.opt');
-      if (!btn) return;
-      var all = opts.querySelectorAll('.opt');
-      all.forEach(function (o) { o.classList.remove('sel', 'wrong', 'right', 'dim'); });
-      var correct = opts.querySelector('[data-opt="a"]');
-      if (btn === correct) {
-        btn.classList.add('right');
-        all.forEach(function (o) { if (o !== btn) o.classList.add('dim'); });
-      } else {
-        btn.classList.add('wrong');
-        correct.classList.add('right');
-        all.forEach(function (o) {
-          if (o !== btn && o !== correct) o.classList.add('dim');
-        });
-      }
-      answered = true;
     });
   }
 
@@ -1303,10 +1106,21 @@ svg{display:block}
     });
   });
 
+  /* Other screens ask through here, so the chat stays the only place that
+     talks to /api/ask for a question. */
+  window.daftarAsk = function (q) {
+    q = String(q || '').trim();
+    if (!q) return;
+    ask(q);
+  };
+
   /* The subject screen calls this so the question carries the right subject. */
   window.daftarSetSubject = function (name) {
     name = String(name || '').trim();
-    if (!name || name === currentSubject) return;
+    if (!name) return;
+    if (window.DAFTAR) window.DAFTAR.subject = name;
+    if (window.daftarSubjectPainted) window.daftarSubjectPainted();
+    if (name === currentSubject) return;
     currentSubject = name;
     var head = screen.querySelector('.chat-top .t b');
     if (head) {
@@ -1381,6 +1195,14 @@ svg{display:block}
     if (!yearsBox || !cfg) return;
     yearsBox.innerHTML = '';
     var years = cfg.years || [];
+    // Only the years that exist in the saved config. One year means no row of
+    // chips at all: the name goes in the section header instead.
+    yearsBox.hidden = years.length < 2;
+    var label = document.getElementById('yearName');
+    if (label) {
+      var cur = years.filter(function (y) { return y.id === yearId; })[0] || years[0];
+      label.textContent = cur ? cur.name : '';
+    }
     if (!years.length) return;
     years.forEach(function (y) {
       var b = document.createElement('button');
@@ -1471,6 +1293,10 @@ svg{display:block}
       if (has) first = y.id;
     });
     yearId = first || (cfg.years && cfg.years[0] ? cfg.years[0].id : null);
+    if (cfg.subjects && cfg.subjects[0] && window.daftarSetSubject) {
+      if (window.DAFTAR) { window.DAFTAR.subject = cfg.subjects[0].name; window.DAFTAR.subjectId = cfg.subjects[0].id; }
+      window.daftarSetSubject(cfg.subjects[0].name);
+    }
     renderYears();
     renderSubjects();
     renderTools();
@@ -1547,6 +1373,8 @@ svg{display:block}
 
   function open(id, name) {
     current = { id: id || '', name: name || '' };
+    if (window.DAFTAR) { window.DAFTAR.subject = current.name; window.DAFTAR.subjectId = current.id; }
+    if (window.daftarSetSubject) window.daftarSetSubject(current.name);
     title.textContent = current.name;
     askLabel.textContent = 'اسأل في ' + current.name;
     if (location.hash.replace('#', '') === 'subject') {
@@ -1601,6 +1429,867 @@ svg{display:block}
 })();
 </script>
 
+<!-- ============ study tools: solve, example, summary, quiz + honest home ============ -->
+<script>
+/* ============ Daftar — the four study tools ============
+   Everything here talks to /api/ask with a mode. No answer is written in the
+   page: if the server does not answer, the screen says so instead of showing
+   sample text. */
+(function () {
+  var AR = '٠١٢٣٤٥٦٧٨٩';
+  var D = (window.DAFTAR = window.DAFTAR || { subject: '', subjectId: '' });
+  var LS = 'daftar.progress.v1';
+
+  function $(id) { return document.getElementById(id); }
+  function ar(n) { return String(n).replace(/[0-9]/g, function (d) { return AR[+d]; }); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function subject() { return D.subject || 'اقتصاد جزئي'; }
+  function chars(n) { return ar(n) + ' حرف'; }
+
+  var ICON_TICK = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+  var ICON_ALERT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 17h.01"/></svg>';
+  var ICON_SRC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v6h6"/></svg>';
+
+  /* ---------------- server calls ---------------- */
+
+  function post(body) {
+    return fetch('./api/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(
+      function (r) {
+        return r.json().then(
+          function (j) { return { ok: r.ok, status: r.status, j: j || {} }; },
+          function () { return { ok: r.ok, status: r.status, j: {} }; }
+        );
+      },
+      function () { return { ok: false, status: 0, j: {} }; }
+    );
+  }
+
+  function why(res) {
+    var j = res.j || {};
+    if (!res.status) return 'مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.';
+    if (res.status === 429) return j.detail || 'استنى شوية وجرّب تاني.';
+    if (j.empty === 'no_notes') return 'المادة دي مفيهاش مذكرات مرفوعة لسه. ارفعها من صفحة التحكم الأول.';
+    if (j.empty === 'no_questions') return 'مش عارف أطلّع أسئلة من المادة دي دلوقتي. جرّب تاني.';
+    if (j.error === 'ocr_unavailable') return 'قراءة الصور محتاجة ملف api/admin.js المحدّث.';
+    if (j.error === 'text_too_short') return 'الصورة مفيهاش نص كفاية. صوّرها تاني وإيدك ثابتة.';
+    return j.detail || j.error || 'حصلت مشكلة. جرّب تاني.';
+  }
+
+  function loading(host, label) {
+    host.innerHTML =
+      '<div class="ai-head"><span class="mark">د</span><b>دفتر</b><span>• ' + esc(label) + '</span></div>' +
+      '<div class="card msg in typing" style="max-width:100%"><span class="dots"><i></i><i></i><i></i></span><span class="lbl">' + esc(label) + '…</span></div>';
+  }
+
+  function fail(host, msg, retryLabel, retry) {
+    host.innerHTML =
+      '<div class="card" style="padding:14px;margin-top:12px">' +
+      '<div class="errbanner">' + ICON_ALERT + '<span>' + esc(msg) + '</span></div>' +
+      (retry ? '<button class="btn wide" id="retryBtn" style="margin-top:10px">' + esc(retryLabel || 'جرّب تاني') + '</button>' : '') +
+      '</div>';
+    var b = $('retryBtn');
+    if (b && retry) b.addEventListener('click', retry);
+  }
+
+  /* ---------------- progress (only what really happened) ---------------- */
+
+  function loadP() {
+    try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; }
+  }
+  function saveP(p) {
+    try { localStorage.setItem(LS, JSON.stringify(p)); } catch (e) { /* private mode */ }
+  }
+  function activity(kind, label) {
+    var p = loadP();
+    p.last = { kind: kind, label: label, subject: subject(), at: Date.now() };
+    saveP(p);
+    paintHome();
+  }
+  function quizDone(score, total) {
+    var p = loadP();
+    p.quizzes = (p.quizzes || []).concat([{ subject: subject(), score: score, total: total, at: Date.now() }]);
+    if (p.quizzes.length > 60) p.quizzes = p.quizzes.slice(-60);
+    saveP(p);
+    activity('practice', 'امتحان ' + subject() + ' — ' + ar(score) + ' من ' + ar(total));
+  }
+  function quizzesFor(name) {
+    return (loadP().quizzes || []).filter(function (q) { return q.subject === name; });
+  }
+
+  /* ---------------- home: real date, real countdown, real progress ---------------- */
+
+  // The exams that are actually known for this student. A card only appears
+  // while the date is still ahead, and it is hidden the day after.
+  var EXAMS = [{ subject: 'اقتصاد جزئي', at: '2027-01-09T13:00:00+02:00', time: '١–٤ بعد الضهر' }];
+
+  function daysUntil(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    var now = new Date();
+    var a = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((a - b) / 86400000);
+  }
+
+  var AR_DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+  var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+  function ago(ts) {
+    var s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (s < 120) return 'من شوية';
+    var m = Math.round(s / 60);
+    if (m < 60) return 'من ' + ar(m) + ' دقيقة';
+    var h = Math.round(m / 60);
+    if (h < 24) return 'من ' + ar(h) + ' ساعة';
+    var d = Math.round(h / 24);
+    if (d === 1) return 'امبارح';
+    return 'من ' + ar(d) + ' يوم';
+  }
+
+  function paintHome() {
+    var kicker = $('homeKicker');
+    if (kicker) {
+      var n = new Date();
+      kicker.textContent = 'دفتر • ' + AR_DAYS[n.getDay()] + ' ' + ar(n.getDate()) + ' ' + AR_MONTHS[n.getMonth()] + ' • كلية التجارة جامعة قنا';
+    }
+
+    // exam strip
+    var head = $('examHead'), card = $('examCard');
+    if (head && card) {
+      var exam = null, left = null;
+      for (var i = 0; i < EXAMS.length; i++) {
+        var d = daysUntil(EXAMS[i].at);
+        if (d !== null && d >= 0) { exam = EXAMS[i]; left = d; break; }
+      }
+      if (!exam) {
+        head.hidden = true;
+        card.hidden = true;
+      } else {
+        head.hidden = false;
+        card.hidden = false;
+        var dt = new Date(exam.at);
+        $('examDays').textContent = left === 0 ? 'النهاردة' : left === 1 ? 'باقي يوم' : 'فاضل ' + ar(left) + ' أيام';
+        $('examTitle').textContent = exam.subject + ' • ' + AR_DAYS[dt.getDay()] + ' ' + ar(dt.getDate()) + ' ' + AR_MONTHS[dt.getMonth()];
+        var qs = quizzesFor(exam.subject);
+        var best = 0;
+        qs.forEach(function (q) { var r = q.total ? q.score / q.total : 0; if (r > best) best = r; });
+        var line = $('examSub'), bar = $('examBar');
+        if (qs.length) {
+          var bestQ = qs.reduce(function (a, b) { return (b.score / b.total > a.score / a.total) ? b : a; });
+          line.textContent = exam.time + ' • امتحنت ' + ar(qs.length) + ' مرة، أحسن نتيجة ' + ar(bestQ.score) + ' من ' + ar(bestQ.total);
+          bar.style.width = Math.round(best * 100) + '%';
+        } else {
+          line.textContent = exam.time + ' • لسه مبدأتش تمارين على المادة دي';
+          bar.style.width = '0%';
+        }
+      }
+    }
+
+    // continue card
+    var chead = $('contHead'), ccard = $('contCard');
+    var last = loadP().last;
+    if (chead && ccard) {
+      if (!last || !last.label) {
+        chead.hidden = true;
+        ccard.hidden = true;
+      } else {
+        chead.hidden = false;
+        ccard.hidden = false;
+        $('contTitle').textContent = last.label;
+        $('contSub').textContent = (last.kind === 'chat' ? 'آخر سؤال في الشات' : last.kind === 'solve' ? 'آخر مسألة' : last.kind === 'summary' ? 'آخر تلخيص' : 'آخر امتحان') + ' • ' + ago(last.at);
+        ccard.setAttribute('data-goto', last.kind === 'summary' ? 'summary' : last.kind === 'practice' ? 'practice' : last.kind === 'solve' ? 'solve' : 'chat');
+      }
+    }
+  }
+
+  /* ---------------- photo helper ---------------- */
+
+  function shrink(file, maxSide, cb) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth || 1, h = img.naturalHeight || 1;
+      var s = Math.min(1, maxSide / Math.max(w, h));
+      var cw = Math.max(1, Math.round(w * s)), ch = Math.max(1, Math.round(h * s));
+      var c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.drawImage(img, 0, 0, cw, ch);
+      URL.revokeObjectURL(url);
+      try { cb(c.toDataURL('image/jpeg', 0.82), cw, ch); } catch (e) { cb(null); }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); cb(null); };
+    img.src = url;
+  }
+
+  /* ---------------- solve / example ---------------- */
+
+  var solveMode = 'solve';
+  var solveBusy = false;
+  var lastProblem = '';
+
+  function setSolveMode(m) {
+    solveMode = m === 'example' ? 'example' : 'solve';
+    var box = $('solveModes');
+    if (box) {
+      Array.prototype.forEach.call(box.querySelectorAll('.chip'), function (c) {
+        c.classList.toggle('on', c.getAttribute('data-mode') === solveMode);
+      });
+    }
+    var t = $('solveTitle'), p = $('solvePill'), it = $('solveIntroT'), ip = $('solveIntroP'), inp = $('solveInput');
+    if (t) t.textContent = solveMode === 'example' ? 'اشرحلي بمثال واقعي' : 'حل مسألة خطوة بخطوة';
+    if (p) p.textContent = solveMode === 'example' ? 'مثال' : 'مسألة';
+    if (it) it.textContent = solveMode === 'example' ? 'اكتب المفهوم اللي عايز مثال عليه' : 'اكتب المسألة أو صوّرها';
+    if (ip) {
+      ip.textContent = solveMode === 'example'
+        ? 'مثلاً: مرونة الطلب، تكلفة الفرصة البديلة، منحنى إمكانيات الإنتاج. هشرحهولك بمثال من حياتك اليومية وأربطه باللي في المذكرة.'
+        : 'اكتب المسألة زي ما هي في الكشكول، بالمعادلات والأرقام. ولو انت حلّيتها وطلعلك رقم غلط، حط حلك معاها وأنا أقولك غلطت فين.';
+    }
+    if (inp) inp.setAttribute('placeholder', solveMode === 'example' ? 'اكتب المفهوم…' : 'اكتب المسألة…');
+    var out = $('solveOut');
+    if (out) out.innerHTML = '';
+    var intro = $('solveIntro');
+    if (intro) intro.hidden = false;
+  }
+
+  function sourceLine(src) {
+    if (!src) return '';
+    return '<div style="display:flex;width:max-content;max-width:100%;align-items:center;gap:5px;margin-top:10px;padding:3px 7px;border-radius:7px;background:#F7F4EC;border:1px solid #E8E2D5;font-size:9.5px;font-weight:800;color:#6C7B73">' + ICON_SRC + esc(src) + '</div>';
+  }
+
+  function paragraphs(text) {
+    return String(text || '')
+      .split(/\n{2,}/)
+      .map(function (p) { return '<p class="lede" style="margin:0 0 8px">' + esc(p).replace(/\n/g, '<br>') + '</p>'; })
+      .join('');
+  }
+
+  function renderSolve(j, question) {
+    var out = $('solveOut');
+    var html = '<div class="ai-head"><span class="mark">د</span><b>دفتر</b><span>• بيحل معاك</span></div><div class="card answer">';
+    if (j.title) html += '<h3>' + esc(j.title) + '</h3>';
+    if (j.mistake) html += '<div class="errbanner">' + ICON_ALERT + '<span>' + esc(j.mistake) + '</span></div>';
+    html += '<ol class="steps">';
+    (j.steps || []).forEach(function (s, i) {
+      html += '<li class="step"><span class="n">' + ar(i + 1) + '</span>' +
+        (s.title ? '<div class="st">' + esc(s.title) + '</div>' : '') +
+        (s.detail ? '<div class="sd">' + esc(s.detail) + '</div>' : '') +
+        (s.formula ? '<div class="formula">' + esc(s.formula) + '</div>' : '') +
+        '</li>';
+    });
+    html += '</ol>';
+    if (j.answer) {
+      html += '<div class="result-box"><div class="rb"><span>النتيجة النهائية</span><b>' + esc(j.answer) + '</b></div><span class="tick">' + ICON_TICK + '</span></div>';
+    }
+    html += sourceLine(j.source);
+    html += '<div class="foot"><button class="btn primary" data-goto="practice">اعمل عليّا تمرين زيها</button>' +
+      '<button class="btn" id="solveToChat">اسأل عن المسألة في الشات</button></div>';
+    html += '</div>';
+    out.innerHTML = html;
+    var toChat = $('solveToChat');
+    if (toChat) {
+      toChat.addEventListener('click', function () {
+        location.hash = 'chat';
+        if (window.daftarAsk) window.daftarAsk('عايز أفهم المسألة دي أحسن: ' + question);
+      });
+    }
+  }
+
+  function renderExample(j, question) {
+    var out = $('solveOut');
+    var html = '<div class="ai-head"><span class="mark">د</span><b>دفتر</b><span>• بمثال من حياتك</span></div><div class="card answer">';
+    html += paragraphs(j.answer);
+    html += sourceLine(j.source);
+    html += '<div class="foot"><button class="btn" id="exToChat">عايز مثال تاني</button><button class="btn primary" data-goto="practice">امتحنّي على كده</button></div>';
+    html += '</div>';
+    out.innerHTML = html;
+    var b = $('exToChat');
+    if (b) {
+      b.addEventListener('click', function () {
+        location.hash = 'chat';
+        if (window.daftarAsk) window.daftarAsk('اديني مثال تاني على ' + question);
+      });
+    }
+  }
+
+  function runSolve(text) {
+    if (solveBusy) return;
+    text = String(text || '').trim();
+    if (!text) return;
+    lastProblem = text;
+    solveBusy = true;
+    var out = $('solveOut');
+    var intro = $('solveIntro');
+    if (intro) intro.hidden = true;
+    loading(out, solveMode === 'example' ? 'بجهّز مثال' : 'بحل معاك');
+    activity(solveMode === 'example' ? 'solve' : 'solve', (solveMode === 'example' ? 'مثال: ' : 'مسألة: ') + text.slice(0, 70));
+
+    post({ mode: solveMode, question: text, subject: subject() }).then(function (res) {
+      solveBusy = false;
+      if (!res.ok || !res.j || res.j.error) {
+        fail(out, why(res), 'جرّب تاني', function () { runSolve(text); });
+        return;
+      }
+      if (solveMode === 'example') renderExample(res.j, text);
+      else renderSolve(res.j, text);
+      var sc = document.querySelector('#s-solve .scroll');
+      if (sc) sc.scrollTop = 0;
+    });
+  }
+
+  /* ---------------- summary from a photo ---------------- */
+
+  var sumBusy = false;
+
+  function runSummary(dataUrl) {
+    if (sumBusy) return;
+    sumBusy = true;
+    var stage = $('sumStage');
+    stage.innerHTML =
+      '<div class="photo-wrap"><img alt="الصفحة" src="' + dataUrl + '" style="display:block;width:100%;max-height:260px;object-fit:cover" /></div>' +
+      '<div id="sumWork"></div>';
+    var work = $('sumWork');
+    loading(work, 'بقرأ الصورة');
+
+    post({ mode: 'ocr', image: dataUrl }).then(function (res) {
+      if (!res.ok || !res.j || !res.j.text) {
+        sumBusy = false;
+        fail(work, why(res), 'جرّب صورة تانية', function () { $('sumFile').click(); });
+        return;
+      }
+      var text = res.j.text;
+      loading(work, 'بلخّص');
+      post({ mode: 'summarize', text: text, subject: subject() }).then(function (r2) {
+        sumBusy = false;
+        if (!r2.ok || !r2.j || !r2.j.points) {
+          work.innerHTML = '<details style="margin-top:10px"><summary style="font-size:11.5px;font-weight:800;color:var(--teal-d)">النص اللي اتقرأ (' + chars(text.length) + ')</summary><div style="white-space:pre-wrap;font-size:11.5px;line-height:1.9;color:var(--ink-2);margin-top:8px">' + esc(text) + '</div></details>';
+          fail(work, why(r2), 'لخّص تاني', function () { runSummary(dataUrl); });
+          return;
+        }
+        var j = r2.j;
+        var html = '';
+        html += '<div class="card sum" style="margin-top:12px"><div class="st">ملخص المحاضرة</div>' +
+          (j.title ? '<h4>' + esc(j.title) + '</h4>' : '') +
+          '<ol class="points">' + (j.points || []).map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ol></div>';
+        if (j.terms && j.terms.length) {
+          html += '<div class="card sum" style="margin-top:10px"><div class="st" style="color:#B4761A">تعريفات لازم تحفظها</div><div class="defs">' +
+            j.terms.map(function (t) { return '<div class="def"><b>' + esc(t.term) + '</b><span>' + esc(t.def) + '</span></div>'; }).join('') +
+            '</div></div>';
+        }
+        if (j.tip) html += '<div class="tipcard">' + ICON_ALERT + '<span>' + esc(j.tip) + '</span></div>';
+        html += '<details style="margin-top:12px"><summary style="font-size:11.5px;font-weight:800;color:var(--teal-d)">النص اللي اتقرأ من الصورة (' + chars(text.length) + ')</summary>' +
+          '<div style="white-space:pre-wrap;font-size:11.5px;line-height:1.9;color:var(--ink-2);margin-top:8px">' + esc(text) + '</div></details>';
+        html += '<div class="actions2" style="margin-top:12px"><button class="btn primary wide" id="sumAgain">لخّص صورة تانية</button></div>';
+        work.innerHTML = html;
+        activity('summary', 'تلخيص: ' + (j.title || subject()));
+        var again = $('sumAgain');
+        if (again) again.addEventListener('click', function () { $('sumFile').click(); });
+        var sc = document.querySelector('#s-summary .scroll');
+        if (sc) sc.scrollTop = 0;
+      });
+    });
+  }
+
+  /* ---------------- quiz ---------------- */
+
+  var quiz = null;
+  var quizCount = 5;
+  var ticker = null;
+  var LETTERS = ['أ', 'ب', 'ج', 'د'];
+
+  function stopTicker() {
+    if (ticker) { clearInterval(ticker); ticker = null; }
+  }
+
+  function startTicker() {
+    stopTicker();
+    var t0 = Date.now();
+    ticker = setInterval(function () {
+      var s = Math.round((Date.now() - t0) / 1000);
+      var m = Math.floor(s / 60);
+      var el = $('prTimer');
+      if (el) el.textContent = ar(m) + ':' + ar(('0' + (s % 60)).slice(-2));
+    }, 1000);
+  }
+
+  function paintProgress() {
+    var n = quiz.questions.length;
+    var i = Math.min(quiz.i + 1, n);
+    $('prNo').textContent = ar(i);
+    $('prOf').textContent = ar(n);
+    $('prPct').textContent = ar(Math.round((quiz.i / n) * 100)) + '٪';
+    $('prBar').style.width = Math.round((quiz.i / n) * 100) + '%';
+  }
+
+  function renderQuestion() {
+    var q = quiz.questions[quiz.i];
+    var body = $('prBody');
+    var html = '<div class="card qcard">' +
+      '<div class="qmeta"><span class="pill">اختيار من متعدد</span>' + (q.source ? '<span class="pill grey">' + esc(q.source) + '</span>' : '') + '</div>' +
+      '<p class="stem">' + esc(q.q) + '</p>' +
+      '<div class="opts" id="prOpts">' +
+      q.options.map(function (o, i) {
+        return '<button class="opt" type="button" data-i="' + i + '"><span class="k">' + LETTERS[i] + '</span><span class="txt">' + esc(o) + '</span><span class="mark"></span></button>';
+      }).join('') +
+      '</div><div class="explain" id="prWhy" hidden></div></div>';
+    body.innerHTML = html;
+    paintProgress();
+    $('prCta').hidden = true;
+    var answered = false;
+
+    $('prOpts').addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('.opt') : null;
+      if (!btn || answered) return;
+      answered = true;
+      var pick = Number(btn.getAttribute('data-i'));
+      quiz.answers[quiz.i] = pick;
+      var all = $('prOpts').querySelectorAll('.opt');
+      Array.prototype.forEach.call(all, function (o) {
+        var i = Number(o.getAttribute('data-i'));
+        if (i === q.answer) { o.classList.add('right'); o.querySelector('.mark').innerHTML = ICON_TICK; }
+        else if (i === pick) { o.classList.add('wrong'); o.querySelector('.mark').innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>'; }
+        else o.classList.add('dim');
+      });
+      var whyBox = $('prWhy');
+      whyBox.hidden = false;
+      whyBox.innerHTML =
+        '<div class="eh">' + (pick === q.answer ? 'صح، وده السبب' : 'الإجابة الصح هي (' + LETTERS[q.answer] + ')') + '</div>' +
+        (q.why ? '<p>' + esc(q.why) + '</p>' : '') +
+        (q.source ? '<div class="why" style="color:#6C7B73">من مذكرة: ' + esc(q.source) + '</div>' : '');
+      var cta = $('prCta');
+      cta.hidden = false;
+      $('prNext').textContent = quiz.i + 1 < quiz.questions.length ? 'السؤال اللي بعده' : 'شوف النتيجة';
+    });
+  }
+
+  function finishQuiz() {
+    stopTicker();
+    var n = quiz.questions.length;
+    var score = quiz.answers.reduce(function (acc, a, i) {
+      return acc + (a === quiz.questions[i].answer ? 1 : 0);
+    }, 0);
+    var pct = Math.round((score / n) * 100);
+    var wrong = [];
+    quiz.questions.forEach(function (q, i) {
+      if (quiz.answers[i] !== q.answer) wrong.push({ q: q, pick: quiz.answers[i] });
+    });
+    var html = '<div class="scorecard"><div class="ring" style="background:conic-gradient(var(--teal) 0 ' + pct + '%, #EDE8DC ' + pct + '% 100%)"><span>' + ar(score) + '/' + ar(n) + '</span></div>' +
+      '<div class="b"><b>' + (pct >= 80 ? 'ممتاز، إنت جاهز' : pct >= 50 ? 'كويس، محتاج مراجعة بسيطة' : 'محتاج ترجع للمذكرات') + '</b>' +
+      '<span>' + ar(score) + ' صح من ' + ar(n) + ' • ' + ar(pct) + '٪ • ' + subject() + '</span></div></div>';
+
+    if (wrong.length) {
+      html += '<div class="card" style="padding:14px;margin-top:12px"><div class="st">الأجزاء اللي محتاجة مراجعة</div>';
+      wrong.forEach(function (w) {
+        html += '<div style="padding:10px 0;border-top:1px solid var(--line-2)">' +
+          '<div style="font-size:12px;font-weight:800;line-height:1.7">' + esc(w.q.q) + '</div>' +
+          '<div style="font-size:11.5px;font-weight:700;color:#1F5F43;margin-top:4px">الصح: ' + esc(w.q.options[w.q.answer]) + '</div>' +
+          (w.pick == null ? '' : '<div style="font-size:11px;font-weight:700;color:#8C2A20;margin-top:2px">إجابتك: ' + esc(w.q.options[w.pick] || '—') + '</div>') +
+          (w.q.why ? '<div style="font-size:11px;font-weight:600;color:var(--ink-3);margin-top:4px;line-height:1.8">' + esc(w.q.why) + '</div>' : '') +
+          (w.q.source ? '<div style="font-size:10px;font-weight:800;color:#6C7B73;margin-top:4px">راجع مذكرة: ' + esc(w.q.source) + '</div>' : '') +
+          '</div>';
+      });
+      html += '</div>';
+    }
+    html += '<div class="actions2" style="margin-top:12px"><button class="btn primary wide" id="prAgain">امتحن تاني</button>' +
+      (wrong.length ? '<button class="btn wide" id="prAsk" style="margin-top:8px">اسأل عن الغلط في الشات</button>' : '') + '</div>';
+
+    $('prBody').innerHTML = html;
+    $('prCta').hidden = true;
+    $('prStrip').hidden = true;
+    $('prStart').hidden = true;
+    quizDone(score, n);
+
+    var again = $('prAgain');
+    if (again) again.addEventListener('click', startQuiz);
+    var ask = $('prAsk');
+    if (ask) {
+      ask.addEventListener('click', function () {
+        var first = wrong[0].q;
+        location.hash = 'chat';
+        if (window.daftarAsk) window.daftarAsk('اشرحلي النقطة دي من ' + subject() + ': ' + first.q);
+      });
+    }
+  }
+
+  function startQuiz() {
+    quiz = null;
+    $('prStart').hidden = true;
+    $('prCta').hidden = true;
+    $('prStrip').hidden = true;
+    var body = $('prBody');
+    loading(body, 'بجهّز الأسئلة');
+    post({ mode: 'quiz', subject: subject(), count: quizCount }).then(function (res) {
+      if (!res.ok || !res.j || !res.j.questions || !res.j.questions.length) {
+        fail(body, why(res), 'جرّب تاني', startQuiz);
+        $('prStart').hidden = false;
+        return;
+      }
+      quiz = { questions: res.j.questions, i: 0, answers: [] };
+      $('prStrip').hidden = false;
+      startTicker();
+      renderQuestion();
+      var sc = document.querySelector('#s-practice .scroll');
+      if (sc) sc.scrollTop = 0;
+    });
+  }
+
+  /* ---------------- who is signed in ---------------- */
+
+  function firstName(n) {
+    return String(n || '').trim().split(/\s+/)[0] || '';
+  }
+
+  function paintWho(name) {
+    name = firstName(name);
+    if (!name) return false;
+    var g = $('homeGreet'), a = $('homeAvatar');
+    if (g) g.textContent = 'إزيك يا ' + name;
+    if (a) a.textContent = name.slice(0, 1);
+    var card = $('nameAsk');
+    if (card && card.parentNode) card.parentNode.removeChild(card);
+    return true;
+  }
+
+  function askName() {
+    var sc = document.querySelector('#s-home .scroll');
+    if (!sc || $('nameAsk')) return;
+    var d = document.createElement('div');
+    d.className = 'card';
+    d.id = 'nameAsk';
+    d.style.cssText = 'padding:13px;margin-bottom:10px';
+    d.innerHTML = '<div class="st">إزيك 👋</div>' +
+      '<p class="lede" style="margin:4px 0 9px">اكتب اسمك عشان الدفتر يناديك بيه.</p>' +
+      '<div style="display:flex;gap:7px">' +
+      '<input id="nameIn" placeholder="اسمك" style="flex:1;min-width:0;border:1px solid var(--line);border-radius:11px;padding:9px 11px;font-family:inherit;font-size:12.5px;font-weight:600;background:#fff;color:var(--ink)" />' +
+      '<button class="btn primary" id="nameOk" type="button">حفظ</button></div>';
+    sc.insertBefore(d, sc.firstChild);
+    var inp = $('nameIn');
+    if (inp) inp.focus();
+    var ok = $('nameOk');
+    if (ok) {
+      ok.addEventListener('click', function () {
+        var v = String(inp.value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+        if (!v) { inp.focus(); return; }
+        try { localStorage.setItem('daftar.name', v); } catch (e) {}
+        paintWho(v);
+        fetch('./api/admin?action=name', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: v }),
+        }).catch(function () {});
+      });
+    }
+    if (inp) {
+      inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); if (ok) ok.click(); }
+      });
+    }
+  }
+
+  function whoAmI() {
+    var saved = '';
+    try { saved = localStorage.getItem('daftar.name') || ''; } catch (e) {}
+    fetch('./api/admin?action=me')
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var n = firstName(j && j.user && j.user.name);
+        if (n) {
+          try { localStorage.setItem('daftar.name', n); } catch (e) {}
+          paintWho(n);
+          return;
+        }
+        if (saved) { paintWho(saved); return; }
+        askName();
+      })
+      .catch(function () { if (saved) paintWho(saved); else askName(); });
+  }
+  window.daftarWho = whoAmI;
+
+  /* ---------------- chat suggestions, per subject ---------------- */
+
+  var SUGGEST_LS = 'daftar.suggest.v1';
+  var NEUTRAL = ['اسأل سؤال في المادة', 'اشرحلي نقطة صعبة', 'امتحنّي على المادة'];
+  var lastSuggestFor = '';
+
+  function readSug() {
+    try { return JSON.parse(localStorage.getItem(SUGGEST_LS)) || {}; } catch (e) { return {}; }
+  }
+  function writeSug(o) {
+    try { localStorage.setItem(SUGGEST_LS, JSON.stringify(o)); } catch (e) { /* private mode */ }
+  }
+
+  function paintSuggest(items) {
+    var row = $('chatQuick');
+    if (!row) return;
+    var list = (items && items.length ? items : NEUTRAL).slice(0, 3);
+    row.innerHTML = list.map(function (t) {
+      return '<button type="button">' + esc(t) + '</button>';
+    }).join('');
+  }
+
+  // Changes whenever that subject's notes are added, removed or re-uploaded.
+  function fingerprint(name, notes) {
+    var n = 0, chars = 0;
+    (notes || []).forEach(function (x) {
+      if (x.subject === name) { n += 1; chars += x.chars || 0; }
+    });
+    return n + ':' + chars;
+  }
+
+  function refreshSuggest() {
+    var name = subject();
+    var cache = readSug();
+    paintSuggest(cache[name] && cache[name].items);
+    fetch('./api/admin?action=notes')
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var fp = fingerprint(name, j && j.notes);
+        if (fp.indexOf('0:') === 0) {
+          var c0 = readSug();
+          c0[name] = { fp: fp, at: Date.now(), items: [] };
+          writeSug(c0);
+          if (name === subject()) paintSuggest([]);
+          return null;
+        }
+        var c = readSug();
+        if (c[name] && c[name].fp === fp && c[name].items && c[name].items.length) {
+          if (name === subject()) paintSuggest(c[name].items);
+          return null;
+        }
+        return post({ mode: 'suggest', subject: name }).then(function (res) {
+          var items = (res.ok && res.j && res.j.suggestions) || [];
+          var cc = readSug();
+          cc[name] = { fp: fp, at: Date.now(), items: items };
+          writeSug(cc);
+          if (name === subject()) paintSuggest(items);
+        });
+      })
+      .catch(function () { /* keep whatever is on screen */ });
+  }
+
+  function maybeSuggest(force) {
+    var name = subject();
+    if (!force && name === lastSuggestFor) return;
+    lastSuggestFor = name;
+    refreshSuggest();
+  }
+
+  /* ---------------- the prayer reminder ---------------- */
+
+  var salawatEl = null;
+  var salawatAt = 0;
+
+  function salawatVisible() {
+    return !!(salawatEl && salawatEl.classList.contains('on'));
+  }
+
+  function hideSalawat() {
+    if (salawatEl) salawatEl.classList.remove('on');
+  }
+
+  function showSalawat() {
+    var gate = $('gate');
+    if (gate && !gate.hidden) return false;   // never over the sign-in screen
+    if (salawatVisible()) return false;       // one at a time
+    if (!salawatEl) {
+      salawatEl = document.createElement('div');
+      salawatEl.id = 'salawat';
+      salawatEl.setAttribute('role', 'status');
+      salawatEl.textContent = 'اللهم صلِّ وسلم على نبينا محمد';
+      salawatEl.addEventListener('click', hideSalawat);
+      document.body.appendChild(salawatEl);
+    }
+    // Just above the composer (and always above the nav), so it never sits on
+    // the box the person is typing in or on the page header.
+    var navH = 0;
+    var nav = $('nav');
+    if (nav) navH = Math.round(nav.getBoundingClientRect().height) || 0;
+    var comp = document.querySelector('.screen.is-active .composer');
+    var compH = 0;
+    if (comp) {
+      var cr = comp.getBoundingClientRect();
+      if (cr.height > 0) compH = Math.round(cr.height);
+    }
+    salawatEl.style.bottom = (navH + compH + 12) + 'px';
+    salawatAt = Date.now();
+    salawatEl.classList.add('on');
+    // It goes away on its own too, so it never sits there over the page.
+    setTimeout(function () {
+      if (salawatVisible() && Date.now() - salawatAt >= 9000) hideSalawat();
+    }, 10000);
+    return true;
+  }
+
+  window.daftarSalawat = { show: showSalawat, hide: hideSalawat };
+
+  // The first one comes as soon as the person is past the sign-in screen; the
+  // five-minute cadence then counts from it.
+  window.daftarFirstReminder = function () {
+    setTimeout(function () { showSalawat(); }, 350);
+  };
+
+  /* ---------------- wiring ---------------- */
+
+  function syncSubjects() {
+    var s = subject();
+    ['solveSub', 'sumSub', 'prSub'].forEach(function (id) {
+      var el = $(id);
+      if (el) el.textContent = s;
+    });
+    maybeSuggest(false);
+  }
+  window.daftarSubjectPainted = syncSubjects;
+
+  function boot() {
+    var inp = $('solveInput'), send = $('solveSend'), file = $('solveFile'), photo = $('solvePhoto');
+    if (inp) {
+      send.addEventListener('click', function () { runSolve(inp.value); inp.value = ''; });
+      inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); runSolve(inp.value); inp.value = ''; }
+      });
+    }
+    var modes = $('solveModes');
+    if (modes) {
+      modes.addEventListener('click', function (e) {
+        var c = e.target.closest ? e.target.closest('.chip') : null;
+        if (c) setSolveMode(c.getAttribute('data-mode'));
+      });
+    }
+    if (photo && file) photo.addEventListener('click', function () { file.click(); });
+    if (file) {
+      file.addEventListener('change', function () {
+        var f = file.files && file.files[0];
+        file.value = '';
+        if (!f) return;
+        var out = $('solveOut');
+        var intro = $('solveIntro');
+        if (intro) intro.hidden = true;
+        loading(out, 'بقرأ الصورة');
+        shrink(f, 1600, function (dataUrl) {
+          if (!dataUrl) { fail(out, 'مش عارف أقرا الصورة دي. جرّب صورة تانية.', 'صوّر تاني', function () { file.click(); }); return; }
+          post({ mode: 'ocr', image: dataUrl }).then(function (res) {
+            if (!res.ok || !res.j || !res.j.text) { fail(out, why(res), 'صوّر تاني', function () { file.click(); }); return; }
+            inp.value = res.j.text.slice(0, 1500);
+            out.innerHTML = '';
+            if (intro) intro.hidden = false;
+            inp.focus();
+          });
+        });
+      });
+    }
+
+    var sumFile = $('sumFile');
+    if (sumFile) {
+      sumFile.addEventListener('change', function () {
+        var f = sumFile.files && sumFile.files[0];
+        sumFile.value = '';
+        if (!f) return;
+        var stage = $('sumStage');
+        loading(stage, 'بجهّز الصورة');
+        shrink(f, 1600, function (dataUrl) {
+          if (!dataUrl) { fail(stage, 'مش عارف أفتح الصورة دي. جرّب صورة تانية.', 'صوّر تاني', function () { sumFile.click(); }); return; }
+          runSummary(dataUrl);
+        });
+      });
+    }
+
+    var sizeBox = $('prSize');
+    if (sizeBox) {
+      sizeBox.addEventListener('click', function (e) {
+        var c = e.target.closest ? e.target.closest('.chip') : null;
+        if (!c) return;
+        Array.prototype.forEach.call(sizeBox.querySelectorAll('.chip'), function (x) { x.classList.remove('on'); });
+        c.classList.add('on');
+        quizCount = Number(c.getAttribute('data-n')) || 5;
+      });
+    }
+    var go = $('prGo');
+    if (go) go.addEventListener('click', startQuiz);
+    var next = $('prNext');
+    if (next) {
+      next.addEventListener('click', function () {
+        if (!quiz) return;
+        if (quiz.i + 1 < quiz.questions.length) {
+          quiz.i += 1;
+          renderQuestion();
+        } else {
+          finishQuiz();
+        }
+      });
+    }
+
+    // home shortcuts that must actually carry something
+    document.addEventListener('click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-ask],[data-solve-fill],[data-example-fill],[data-mode-on-open]') : null;
+      if (!t) return;
+      var ask = t.getAttribute('data-ask');
+      var fill = t.getAttribute('data-solve-fill');
+      var ex = t.getAttribute('data-example-fill');
+      var mode = t.getAttribute('data-mode-on-open');
+      if (mode) setSolveMode(mode);
+      if (ask) {
+        location.hash = 'chat';
+        if (window.daftarAsk) window.daftarAsk(ask);
+      }
+      if (fill) {
+        setSolveMode('solve');
+        location.hash = 'solve';
+        var i1 = $('solveInput');
+        if (i1) { i1.value = fill; i1.focus(); }
+      }
+      if (ex) {
+        setSolveMode('example');
+        location.hash = 'solve';
+        var i2 = $('solveInput');
+        if (i2) { i2.value = ex; i2.focus(); }
+      }
+    });
+
+    var quick = $('chatQuick');
+    if (quick) {
+      quick.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button') : null;
+        if (!b) return;
+        e.preventDefault();
+        if (window.daftarAsk) window.daftarAsk(b.textContent);
+      });
+    }
+    window.addEventListener('hashchange', function () {
+      syncSubjects();
+      // Entering the chat re-checks that subject's material, so new notes show up.
+      if ((location.hash || '').replace('#', '') === 'chat') maybeSuggest(true);
+    });
+    syncSubjects();
+    paintHome();
+    whoAmI();
+    salawatAt = Date.now();
+    // Every ~5 minutes, and only while the tab is visible, so time in the
+    // background does not build up a reminder.
+    setInterval(function () {
+      if (document.hidden) return;
+      if (salawatVisible()) return;
+      if (Date.now() - salawatAt < 5 * 60 * 1000) return;
+      showSalawat();
+    }, 30000);
+    setInterval(paintHome, 60000);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
+
 <!-- ============ sign in with Google ============ -->
 <script>
 (function () {
@@ -1609,7 +2298,11 @@ svg{display:block}
   var note = document.getElementById('gnote');
   if (!gate) return;
 
-  function close() { gate.setAttribute('hidden', ''); }
+  function close() {
+    gate.setAttribute('hidden', '');
+    if (window.daftarWho) window.daftarWho();
+    if (window.daftarFirstReminder) window.daftarFirstReminder();
+  }
   function say(t) { note.textContent = t; }
 
   function loadGis() {
@@ -1658,6 +2351,9 @@ svg{display:block}
           shape: 'pill',
           logo_alignment: 'center',
           locale: 'ar',
+          // Google draws a fixed-width iframe; give it the card's width so the
+          // label is never cut off on a narrow phone.
+          width: Math.min(340, Math.max(200, Math.floor(btn.clientWidth || 260))),
         });
         say('اختار حساب جوجل بتاعك.');
       })

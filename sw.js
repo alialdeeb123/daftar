@@ -1,7 +1,7 @@
 /* Daftar service worker.
    Caches the app shell so the app installs and opens without a network.
    API calls (/api/*) are never cached and never answered from the cache. */
-const CACHE = 'daftar-shell-v1';
+const CACHE = 'daftar-shell-v2';
 const SHELL = [
   '/',
   '/index.html',
