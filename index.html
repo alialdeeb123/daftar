@@ -116,6 +116,33 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 #fbText:focus{outline:none;border-color:var(--teal)}
 .sheet-msg{margin:8px 4px 0;font-size:11.5px;font-weight:700;line-height:1.7}
 .sheet-msg.ok{color:var(--teal-d)}
+/* chapter picker + one chapter's summary */
+.chap{display:flex;align-items:center;gap:11px;width:100%;text-align:right;background:var(--card);
+  border:1px solid var(--line);border-radius:16px;padding:13px 14px;margin-bottom:9px;font-family:inherit;
+  box-shadow:var(--shadow-s);cursor:pointer}
+.chap:active{background:var(--teal-soft-2)}
+.chap .n{width:30px;height:30px;border-radius:10px;flex:none;display:grid;place-items:center;
+  background:var(--teal-soft);color:var(--teal-d);font-weight:800;font-size:12.5px}
+.chap .t{flex:1;min-width:0}
+.chap .t b{display:block;font-size:13px;font-weight:800;color:var(--ink);line-height:1.5}
+.chap .t span{display:block;font-size:10.5px;color:var(--ink-3);font-weight:700;margin-top:2px}
+.chap .go{color:var(--ink-3);flex:none}
+.sumpart{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:10px;box-shadow:var(--shadow-s)}
+.sumpart h4{margin:0 0 8px;font-size:12.5px;font-weight:800;color:var(--teal-d)}
+.sumpart ul{margin:0;padding-inline-start:16px}
+.sumpart li{font-size:12.5px;font-weight:600;color:var(--ink-2);line-height:1.95;margin-bottom:4px}
+.law{border-top:1px solid var(--line-2);padding:9px 0 3px}
+.law:first-child{border-top:0;padding-top:0}
+.law b{display:block;font-size:12px;font-weight:800;color:var(--ink)}
+.law code{display:block;direction:ltr;text-align:right;font-family:inherit;font-size:12.5px;font-weight:800;
+  color:var(--teal-d);background:var(--teal-soft-2);border-radius:9px;padding:6px 9px;margin:5px 0 4px}
+.law span{display:block;font-size:11px;font-weight:600;color:var(--ink-3);line-height:1.8}
+.orline{display:flex;align-items:center;gap:10px;margin:14px 2px 10px;color:var(--ink-3);font-size:11px;font-weight:800}
+.orline:before,.orline:after{content:'';flex:1;height:1px;background:var(--line)}
+.photo-fold{border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:var(--shadow-s);overflow:hidden}
+.photo-fold>summary{list-style:none;cursor:pointer;padding:13px 14px;font-size:12.5px;font-weight:800;color:var(--teal-d)}
+.photo-fold>summary::-webkit-details-marker{display:none}
+.photo-fold .upload{margin:0 12px 12px;box-shadow:none}
 .nonotes{display:flex;gap:7px;align-items:flex-start;margin:0 0 12px;padding:9px 11px;border-radius:12px;
   background:var(--amber-soft);border:1px solid #F0DCB6;color:#7A5210;font-size:11.5px;font-weight:700;line-height:1.85}
 .sheet-msg.bad{color:var(--red)}
@@ -896,24 +923,29 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </button>
       <div class="t">
-        <b>تلخيص محاضرة</b>
+        <b>تلخيص الفصل</b>
         <span id="sumSub">اقتصاد جزئي</span>
       </div>
-      <span class="pill amber">من صورة</span>
+      <span class="pill amber" id="sumPill">من المذكرة</span>
     </div>
 
     <div class="scroll">
-      <label class="upload" id="sumDrop" for="sumFile" style="cursor:pointer">
-        <span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
-        <div class="b">
-          <b>ارفع صورة من الكشكول</b>
-          <span>صوّر الصفحة والدفتر يقراها ويلخّصها</span>
-          <div class="mini"><i>JPG</i><i>PNG</i><i>صورة واحدة</i></div>
-        </div>
-      </label>
-      <input type="file" id="sumFile" accept="image/*" capture="environment" hidden />
+      <div id="chapList"></div>
+      <div id="chapView" hidden></div>
 
-      <div id="sumStage"></div>
+      <details class="photo-fold" id="sumPhotoFold">
+        <summary>أو لخّص صورة من الكشكول</summary>
+        <label class="upload" id="sumDrop" for="sumFile" style="cursor:pointer">
+          <span class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
+          <div class="b">
+            <b>ارفع صورة من الكشكول</b>
+            <span>صوّر الصفحة والدفتر يقراها ويلخّصها</span>
+            <div class="mini"><i>JPG</i><i>PNG</i><i>صورة واحدة</i></div>
+          </div>
+        </label>
+        <input type="file" id="sumFile" accept="image/*" capture="environment" hidden />
+        <div id="sumStage"></div>
+      </details>
     </div>
   </section>
 
@@ -1024,6 +1056,8 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
   function render() {
     var r = currentRoute();
+    // Entering the summary tab loads the chapters of the subject it is on.
+    if (r === 'summary' && window.daftarChapters) window.daftarChapters();
     ROUTES.forEach(function (name) {
       screens[name].classList.toggle('is-active', name === r);
     });
@@ -1857,6 +1891,208 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
   /* ---------------- summary from a photo ---------------- */
 
+  /* ---------------- chapters of the current subject ---------------- */
+
+  var chapBusy = false;
+  var chapData = null;          // {version, from, chapters:[]}
+  var chapOpenId = '';
+
+  function chapCacheKey(version) {
+    return 'daftar.chapters.' + subject() + '.' + (version || 'v');
+  }
+  function chapSumKey(version, id) {
+    return 'daftar.chapter.' + subject() + '.' + (version || 'v') + '.' + id;
+  }
+  function readCache(k) {
+    try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; }
+  }
+  function writeCache(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ }
+  }
+
+  function chapLoading(text) {
+    var box = $('chapList');
+    if (box) box.innerHTML = '<div class="card" style="padding:14px"><div class="dots"><i></i><i></i><i></i></div>' +
+      '<p class="lede" style="margin:8px 0 0">' + esc(text) + '</p></div>';
+  }
+
+  function chapFail(msg, retry) {
+    var box = $('chapList');
+    if (!box) return;
+    box.innerHTML = '<div class="card" style="padding:14px"><div class="errbanner">' + ICON_ALERT + '<span>' + esc(msg) + '</span></div></div>';
+    var b = document.createElement('button');
+    b.className = 'btn wide';
+    b.style.marginTop = '10px';
+    b.textContent = 'جرّب تاني';
+    b.addEventListener('click', retry);
+    box.firstChild.appendChild(b);
+  }
+
+  function renderChapters(data) {
+    var box = $('chapList');
+    if (!box) return;
+    box.innerHTML = '';
+    var list = (data && data.chapters) || [];
+    if (!list.length) {
+      var msg = (data && data.detail) || 'المذكرة دي مش مقسومة فصول، فمفيش فصول أختار منها.';
+      var card = document.createElement('div');
+      card.className = 'card';
+      card.style.padding = '14px';
+      card.innerHTML = '<div class="st">مفيش فصول</div><p class="lede" style="margin:6px 0 0">' + esc(msg) + '</p>';
+      box.appendChild(card);
+      return;
+    }
+    var head = document.createElement('div');
+    head.className = 'sec-head';
+    head.style.marginTop = '4px';
+    head.innerHTML = '<h2>فصول ' + esc(subject()) + '</h2><span class="sec-sub">' + ar(list.length) + ' فصل</span>';
+    box.appendChild(head);
+    if (data.from === 'pages') {
+      var note = document.createElement('div');
+      note.className = 'nonotes';
+      note.textContent = 'المذكرة مش مقسومة فصول، فقسمناها على صفحاتها زي ما هي.';
+      box.appendChild(note);
+    }
+    list.forEach(function (c, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chap';
+      b.setAttribute('data-id', c.id);
+      b.innerHTML = '<span class="n">' + ar(i + 1) + '</span>' +
+        '<span class="t"><b>' + esc(c.title) + '</b><span>حوالي ' + ar(c.pages || 1) + ' صفحة</span></span>' +
+        '<span class="go">‹</span>';
+      b.addEventListener('click', function () { openChapter(c.id, false); });
+      box.appendChild(b);
+    });
+  }
+
+  function loadChapters(force) {
+    if (chapBusy) return;
+    chapBusy = true;
+    var cached = !force && readCache(chapCacheKey(chapData && chapData.version));
+    if (cached && cached.chapters) {
+      chapData = cached;
+      renderChapters(cached);
+      chapBusy = false;
+      return;
+    }
+    chapLoading('بجيب فصول المادة من المذكرة');
+    post({ mode: 'chapters', subject: subject() }).then(function (res) {
+      chapBusy = false;
+      if (!res.ok || !res.j || !res.j.ok) {
+        chapFail(why(res), function () { loadChapters(true); });
+        return;
+      }
+      chapData = { version: res.j.version, from: res.j.from, chapters: res.j.chapters || [], detail: res.j.detail };
+      if ((res.j.chapters || []).length) writeCache(chapCacheKey(res.j.version), chapData);
+      renderChapters(chapData);
+    }).catch(function () {
+      chapBusy = false;
+      chapFail('مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.', function () { loadChapters(true); });
+    });
+  }
+
+  function chapSection(title, innerHtml, cls) {
+    return '<div class="sumpart' + (cls ? ' ' + cls : '') + '"><h4>' + esc(title) + '</h4>' + innerHtml + '</div>';
+  }
+
+  function renderChapter(ch) {
+    var box = $('chapView');
+    var list = $('chapList');
+    if (!box) return;
+    if (list) list.hidden = true;
+    box.hidden = false;
+    var html = '<div class="sec-head" style="margin-top:2px"><h2>' + esc(ch.title) + '</h2>' +
+      '<span class="sec-sub">حوالي ' + ar(Math.max(1, Math.round((ch.chars || 0) / 1800))) + ' صفحة</span></div>';
+    if (ch.from === 'pages') {
+      html += '<div class="nonotes">المذكرة مش مقسومة فصول، فالقسم ده صفحات من المذكرة زي ما هي.</div>';
+    }
+    if (ch.thin) {
+      html += '<div class="nonotes">النص اللي في القسم ده قليل، فالتلخيص ممكن يكون ناقص.</div>';
+    }
+    if (ch.summary && ch.summary.length) {
+      html += chapSection('التلخيص', '<ul>' + ch.summary.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>');
+    }
+    if (ch.laws && ch.laws.length) {
+      html += chapSection('القوانين والمعادلات', ch.laws.map(function (l) {
+        return '<div class="law">' + (l.name ? '<b>' + esc(l.name) + '</b>' : '') +
+          (l.formula ? '<code>' + esc(l.formula) + '</code>' : '') +
+          (l.use ? '<span>' + esc(l.use) + '</span>' : '') + '</div>';
+      }).join(''));
+    }
+    if (ch.tricks && ch.tricks.length) {
+      html += chapSection('أهم التريكات', '<ul>' + ch.tricks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>');
+    }
+    if (ch.missing && ch.missing.length) {
+      html += '<div class="nonotes" style="display:block"><b style="display:block;margin-bottom:4px">ناقص في المذكرة</b>' +
+        ch.missing.map(function (x) { return '• ' + esc(x); }).join('<br>') + '</div>';
+    }
+    if (!(ch.summary || []).length && !(ch.laws || []).length && !(ch.tricks || []).length) {
+      html += '<div class="nonotes">القسم ده مفيهوش مادة كفاية ألخّصها. جرّب قسم تاني، أو صوّر الصفحة من الكشكول.</div>';
+    }
+    html += '<div class="actions2" style="margin-top:12px">' +
+      '<button class="btn wide" id="chapBack" type="button">كل الفصول</button>' +
+      '<button class="btn primary wide" id="chapRefresh" type="button">حدّث التلخيص</button></div>';
+    box.innerHTML = html;
+
+    var back = $('chapBack');
+    if (back) back.addEventListener('click', function () {
+      box.hidden = true;
+      box.innerHTML = '';
+      if (list) list.hidden = false;
+      chapOpenId = '';
+      var sc = document.querySelector('#s-summary .scroll');
+      if (sc) sc.scrollTop = 0;
+    });
+    var again = $('chapRefresh');
+    if (again) again.addEventListener('click', function () { openChapter(ch.id, true); });
+  }
+
+  function openChapter(id, force) {
+    chapOpenId = id;
+    var box = $('chapView');
+    var version = chapData && chapData.version;
+    var hit = !force && readCache(chapSumKey(version, id));
+    if (hit && hit.chapter) { renderChapter(hit.chapter); return; }
+    if (box) {
+      box.hidden = false;
+      var list = $('chapList');
+      if (list) list.hidden = true;
+      box.innerHTML = '<div class="card" style="padding:14px"><div class="dots"><i></i><i></i><i></i></div>' +
+        '<p class="lede" style="margin:8px 0 0">بلخّص الفصل من المذكرة</p></div>';
+    }
+    post({ mode: 'chapter', subject: subject(), id: id, refresh: !!force }).then(function (res) {
+      if (!res.ok || !res.j || !res.j.ok || !res.j.chapter) {
+        if (box) {
+          box.innerHTML = '<div class="card" style="padding:14px"><div class="errbanner">' + ICON_ALERT +
+            '<span>' + esc(why(res)) + '</span></div></div>';
+          var b = document.createElement('button');
+          b.className = 'btn wide';
+          b.style.marginTop = '10px';
+          b.textContent = 'جرّب تاني';
+          b.addEventListener('click', function () { openChapter(id, force); });
+          box.firstChild.appendChild(b);
+        }
+        return;
+      }
+      writeCache(chapSumKey(res.j.version || version, id), { chapter: res.j.chapter, from: res.j.from });
+      renderChapter(res.j.chapter);
+    }).catch(function () {
+      if (box) box.innerHTML = '<div class="card" style="padding:14px"><div class="errbanner">' + ICON_ALERT +
+        '<span>مش قادر أوصل للسيرفر. اتأكد من النت وجرّب تاني.</span></div></div>';
+    });
+  }
+
+  window.daftarChapters = openSummaryTab;
+
+  function openSummaryTab() {
+    var box = $('chapView');
+    var list = $('chapList');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    if (list) list.hidden = false;
+    loadChapters(false);
+  }
+
   var sumBusy = false;
 
   function runSummary(dataUrl) {
@@ -2239,6 +2475,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function sheetOpen() {
     var w = $('acctSheet');
     if (!w) return false;
+    hideSalawat();
     sheetFill();
     w.hidden = false;
     requestAnimationFrame(function () { w.classList.add('on'); });
@@ -2486,11 +2723,29 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 
   function hideSalawat() {
     if (salawatEl) salawatEl.classList.remove('on');
+    salawatSpace(false);
   }
 
   // Just above the composer of the screen that is open (and always above the
   // nav), so it never sits on the box the person is typing in, on the chips
   // above it, or on the page header. Recomputed when the screen changes.
+  // While the pill is up, every scroll area gets room for it at the bottom, so
+  // the last row of any screen clears it instead of sitting underneath.
+  function salawatSpace(on) {
+    var extra = 0;
+    if (on && salawatEl) {
+      var r = salawatEl.getBoundingClientRect();
+      extra = Math.round(r.height || 0) + 16;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.screen .scroll'), function (sc) {
+      if (!sc.hasAttribute('data-pad0')) {
+        sc.setAttribute('data-pad0', String(parseFloat(getComputedStyle(sc).paddingBottom) || 0));
+      }
+      var base = parseFloat(sc.getAttribute('data-pad0')) || 0;
+      sc.style.paddingBottom = (base + extra) + 'px';
+    });
+  }
+
   function placeSalawat() {
     if (!salawatEl) return;
     var navH = 0;
@@ -2508,6 +2763,8 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function showSalawat() {
     var gate = $('gate');
     if (gate && !gate.hidden) return false;   // never over the sign-in screen
+    var sheetNow = $('acctSheet');
+    if (sheetNow && !sheetNow.hidden) return false;   // nor over the account sheet
     if (splashActive) return false;           // and never over the splash
     if (salawatVisible()) return false;       // one at a time
     if (!salawatEl) {
@@ -2521,6 +2778,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     placeSalawat();
     salawatAt = Date.now();
     salawatEl.classList.add('on');
+    salawatSpace(true);
     // It goes away on its own too, so it never sits there over the page.
     setTimeout(function () {
       if (salawatVisible() && Date.now() - salawatAt >= 9000) hideSalawat();
@@ -2545,6 +2803,16 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       if (el) el.textContent = s;
     });
     maybeSuggest(false);
+    // A different subject means different chapters: drop what is on screen.
+    if (window.__lastChapSubject && window.__lastChapSubject !== s) {
+      chapData = null;
+      var view = $('chapView');
+      if (view) { view.hidden = true; view.innerHTML = ''; }
+      var list = $('chapList');
+      if (list) { list.hidden = false; list.innerHTML = ''; }
+      if ((location.hash || '').replace('#', '') === 'summary') loadChapters(false);
+    }
+    window.__lastChapSubject = s;
   }
   window.daftarSubjectPainted = syncSubjects;
 
@@ -2589,6 +2857,8 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     var sumFile = $('sumFile');
     if (sumFile) {
       sumFile.addEventListener('change', function () {
+        var fold = $('sumPhotoFold');
+        if (fold) fold.open = true;
         var f = sumFile.files && sumFile.files[0];
         sumFile.value = '';
         if (!f) return;
