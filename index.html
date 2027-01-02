@@ -873,8 +873,8 @@ svg{display:block}
         <div class="st">امتحان قصير من مذكرات المادة</div>
         <p class="lede" style="margin:6px 0 0">الأسئلة بتتولّد من مذكرات المادة نفسها، وكل سؤال بيقولك جاي من أنهي مذكرة. جاوب وبعد كل سؤال هتشوف ليه دي الصح وجاي منين.</p>
         <div class="chiprow" id="prSize" style="margin:12px 0 0;padding-inline:0">
-          <button class="chip on" data-n="5" type="button">٥ أسئلة</button>
-          <button class="chip" data-n="10" type="button">١٠ أسئلة</button>
+          <button class="chip" data-n="8" type="button">٨ أسئلة</button>
+          <button class="chip on" data-n="10" type="button">١٠ أسئلة</button>
         </div>
         <button class="btn primary wide" id="prGo" style="margin-top:12px">ابدأ الامتحان</button>
       </div>
@@ -1451,6 +1451,7 @@ svg{display:block}
   function chars(n) { return ar(n) + ' حرف'; }
 
   var ICON_TICK = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+  var ICON_X = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
   var ICON_ALERT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 17h.01"/></svg>';
   var ICON_SRC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v6h6"/></svg>';
 
@@ -1804,7 +1805,8 @@ svg{display:block}
   /* ---------------- quiz ---------------- */
 
   var quiz = null;
-  var quizCount = 5;
+  var quizCount = 10;
+  var quizThin = false;
   var ticker = null;
   var LETTERS = ['أ', 'ب', 'ج', 'د'];
 
@@ -1832,71 +1834,148 @@ svg{display:block}
     $('prBar').style.width = Math.round((quiz.i / n) * 100) + '%';
   }
 
+  function typeLabel(q) {
+    return q.type === 'tf' ? 'صح أو خطأ' : q.type === 'solve' ? 'حل مسألة' : 'اختيار من متعدد';
+  }
+
+  function rightText(q) {
+    if (q.type === 'tf') return q.answer ? 'صح' : 'غلط';
+    if (q.type === 'solve') return q.answer || 'شوف خطوات الحل';
+    return (q.options && q.options[q.answer]) || '';
+  }
+
   function renderQuestion() {
     var q = quiz.questions[quiz.i];
     var body = $('prBody');
-    var html = '<div class="card qcard">' +
-      '<div class="qmeta"><span class="pill">اختيار من متعدد</span>' + (q.source ? '<span class="pill grey">' + esc(q.source) + '</span>' : '') + '</div>' +
-      '<p class="stem">' + esc(q.q) + '</p>' +
-      '<div class="opts" id="prOpts">' +
-      q.options.map(function (o, i) {
+    var html = '';
+    if (quiz.i === 0 && quizThin) {
+      html += '<div class="note" style="margin:10px 0 0">المذكرات المرفوعة للمادة دي كفّت لـ ' + ar(quiz.questions.length) + ' أسئلة بس، فمش هخترع أسئلة من برّه المذكرات. ارفع باقي المذكرات وأنا أعمل امتحان أكبر.</div>';
+    }
+    html += '<div class="card qcard">' +
+      '<div class="qmeta"><span class="pill">' + typeLabel(q) + '</span>' +
+      (q.source ? '<span class="pill grey">' + esc(q.source) + '</span>' : '') + '</div>' +
+      '<p class="stem">' + esc(q.q) + '</p>';
+
+    if (q.type === 'mcq') {
+      html += '<div class="opts" id="prOpts">' + q.options.map(function (o, i) {
         return '<button class="opt" type="button" data-i="' + i + '"><span class="k">' + LETTERS[i] + '</span><span class="txt">' + esc(o) + '</span><span class="mark"></span></button>';
-      }).join('') +
-      '</div><div class="explain" id="prWhy" hidden></div></div>';
+      }).join('') + '</div>';
+    } else if (q.type === 'tf') {
+      html += '<div class="opts" id="prOpts">' +
+        '<button class="opt" type="button" data-i="1"><span class="k">✓</span><span class="txt">صح</span><span class="mark"></span></button>' +
+        '<button class="opt" type="button" data-i="0"><span class="k">✕</span><span class="txt">غلط</span><span class="mark"></span></button>' +
+        '</div>';
+    } else {
+      html += '<textarea id="prWork" rows="3" placeholder="اكتب حلك هنا، أو سيبها فاضية وشوف الحل" style="width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:10px;font-family:inherit;font-size:12.5px;font-weight:600;line-height:1.7;background:#fff;color:var(--ink);resize:vertical"></textarea>' +
+        '<button class="btn wide" id="prShow" style="margin-top:8px" type="button">شوف الحل</button>';
+    }
+    html += '<div class="explain" id="prWhy" hidden></div></div>';
     body.innerHTML = html;
     paintProgress();
     $('prCta').hidden = true;
     var answered = false;
 
-    $('prOpts').addEventListener('click', function (e) {
-      var btn = e.target.closest ? e.target.closest('.opt') : null;
-      if (!btn || answered) return;
-      answered = true;
-      var pick = Number(btn.getAttribute('data-i'));
-      quiz.answers[quiz.i] = pick;
-      var all = $('prOpts').querySelectorAll('.opt');
-      Array.prototype.forEach.call(all, function (o) {
-        var i = Number(o.getAttribute('data-i'));
-        if (i === q.answer) { o.classList.add('right'); o.querySelector('.mark').innerHTML = ICON_TICK; }
-        else if (i === pick) { o.classList.add('wrong'); o.querySelector('.mark').innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>'; }
-        else o.classList.add('dim');
-      });
-      var whyBox = $('prWhy');
-      whyBox.hidden = false;
-      whyBox.innerHTML =
-        '<div class="eh">' + (pick === q.answer ? 'صح، وده السبب' : 'الإجابة الصح هي (' + LETTERS[q.answer] + ')') + '</div>' +
-        (q.why ? '<p>' + esc(q.why) + '</p>' : '') +
-        (q.source ? '<div class="why" style="color:#6C7B73">من مذكرة: ' + esc(q.source) + '</div>' : '');
+    function enableNext() {
       var cta = $('prCta');
       cta.hidden = false;
       $('prNext').textContent = quiz.i + 1 < quiz.questions.length ? 'السؤال اللي بعده' : 'شوف النتيجة';
+    }
+
+    function showWhy(ok, extra, heading) {
+      var box = $('prWhy');
+      box.hidden = false;
+      box.innerHTML = '<div class="eh">' + esc(heading || (ok ? 'صح، وده السبب' : 'الإجابة الصح: ' + rightText(q))) + '</div>' +
+        (extra || '') +
+        (q.why ? '<p>' + esc(q.why) + '</p>' : '') +
+        (q.source ? '<div class="why" style="color:#6C7B73">من مذكرة: ' + esc(q.source) + '</div>' : '');
+      return box;
+    }
+
+    if (q.type === 'mcq' || q.type === 'tf') {
+      $('prOpts').addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('.opt') : null;
+        if (!btn || answered) return;
+        answered = true;
+        var pick = Number(btn.getAttribute('data-i'));
+        var ok = q.type === 'tf' ? ((pick === 1) === q.answer) : (pick === q.answer);
+        quiz.answers[quiz.i] = { ok: ok };
+        Array.prototype.forEach.call($('prOpts').querySelectorAll('.opt'), function (o) {
+          var i = Number(o.getAttribute('data-i'));
+          var isRight = q.type === 'tf' ? ((i === 1) === q.answer) : (i === q.answer);
+          if (isRight) { o.classList.add('right'); o.querySelector('.mark').innerHTML = ICON_TICK; }
+          else if (o === btn) { o.classList.add('wrong'); o.querySelector('.mark').innerHTML = ICON_X; }
+          else o.classList.add('dim');
+        });
+        showWhy(ok);
+        enableNext();
+      });
+      return;
+    }
+
+    // a worked problem: attempt it, see the model solution, then mark it honestly
+    $('prShow').addEventListener('click', function () {
+      if (answered) return;
+      var steps = (q.steps || []).map(function (s, i) {
+        return '<li class="step"><span class="n">' + ar(i + 1) + '</span>' +
+          (s.title ? '<div class="st">' + esc(s.title) + '</div>' : '') +
+          (s.detail ? '<div class="sd">' + esc(s.detail) + '</div>' : '') +
+          (s.formula ? '<div class="formula">' + esc(s.formula) + '</div>' : '') + '</li>';
+      }).join('');
+      var extra = '';
+      if (steps) extra += '<ol class="steps" style="margin:8px 0">' + steps + '</ol>';
+      if (q.answer) extra += '<div class="result-box"><div class="rb"><span>النتيجة النهائية</span><b>' + esc(q.answer) + '</b></div><span class="tick">' + ICON_TICK + '</span></div>';
+      var box = showWhy(false, extra, 'الحل الصح');
+      var mark = document.createElement('div');
+      mark.style.cssText = 'display:flex;gap:8px;margin-top:10px';
+      mark.innerHTML = '<button class="btn primary" id="prSelfOk" type="button">حليتها صح</button><button class="btn" id="prSelfNo" type="button">حليتها غلط</button>';
+      box.appendChild(mark);
+      $('prShow').hidden = true;
+      function self(ok) {
+        if (answered) return;
+        answered = true;
+        quiz.answers[quiz.i] = { ok: ok, self: true };
+        mark.remove();
+        var eh = box.querySelector('.eh');
+        if (eh) eh.textContent = ok ? 'تمام، سجلناها صح' : 'معلش، بص على الخطوات تاني';
+        enableNext();
+      }
+      $('prSelfOk').addEventListener('click', function () { self(true); });
+      $('prSelfNo').addEventListener('click', function () { self(false); });
     });
   }
 
   function finishQuiz() {
     stopTicker();
     var n = quiz.questions.length;
-    var score = quiz.answers.reduce(function (acc, a, i) {
-      return acc + (a === quiz.questions[i].answer ? 1 : 0);
+    var score = quiz.questions.reduce(function (acc, q, i) {
+      return acc + (quiz.answers[i] && quiz.answers[i].ok ? 1 : 0);
     }, 0);
-    var pct = Math.round((score / n) * 100);
+    var pct = n ? Math.round((score / n) * 100) : 0;
     var wrong = [];
     quiz.questions.forEach(function (q, i) {
-      if (quiz.answers[i] !== q.answer) wrong.push({ q: q, pick: quiz.answers[i] });
+      if (!quiz.answers[i] || !quiz.answers[i].ok) wrong.push(q);
     });
+    var kinds = { mcq: 0, tf: 0, solve: 0 };
+    quiz.questions.forEach(function (q) { kinds[q.type] = (kinds[q.type] || 0) + 1; });
+    var selfCount = quiz.answers.filter(function (a) { return a && a.self; }).length;
+
     var html = '<div class="scorecard"><div class="ring" style="background:conic-gradient(var(--teal) 0 ' + pct + '%, #EDE8DC ' + pct + '% 100%)"><span>' + ar(score) + '/' + ar(n) + '</span></div>' +
       '<div class="b"><b>' + (pct >= 80 ? 'ممتاز، إنت جاهز' : pct >= 50 ? 'كويس، محتاج مراجعة بسيطة' : 'محتاج ترجع للمذكرات') + '</b>' +
       '<span>' + ar(score) + ' صح من ' + ar(n) + ' • ' + ar(pct) + '٪ • ' + subject() + '</span></div></div>';
 
+    html += '<div class="note" style="margin:8px 2px 0">' +
+      ar(kinds.mcq) + ' اختيار من متعدد • ' + ar(kinds.tf) + ' صح أو خطأ • ' + ar(kinds.solve) + ' مسألة' +
+      (selfCount ? ' (الـ ' + ar(selfCount) + ' مسائل صححتهم بنفسك)' : '') + '</div>';
+
     if (wrong.length) {
       html += '<div class="card" style="padding:14px;margin-top:12px"><div class="st">الأجزاء اللي محتاجة مراجعة</div>';
-      wrong.forEach(function (w) {
+      wrong.forEach(function (q) {
         html += '<div style="padding:10px 0;border-top:1px solid var(--line-2)">' +
-          '<div style="font-size:12px;font-weight:800;line-height:1.7">' + esc(w.q.q) + '</div>' +
-          '<div style="font-size:11.5px;font-weight:700;color:#1F5F43;margin-top:4px">الصح: ' + esc(w.q.options[w.q.answer]) + '</div>' +
-          (w.pick == null ? '' : '<div style="font-size:11px;font-weight:700;color:#8C2A20;margin-top:2px">إجابتك: ' + esc(w.q.options[w.pick] || '—') + '</div>') +
-          (w.q.why ? '<div style="font-size:11px;font-weight:600;color:var(--ink-3);margin-top:4px;line-height:1.8">' + esc(w.q.why) + '</div>' : '') +
-          (w.q.source ? '<div style="font-size:10px;font-weight:800;color:#6C7B73;margin-top:4px">راجع مذكرة: ' + esc(w.q.source) + '</div>' : '') +
+          '<div style="font-size:11px;font-weight:800;color:var(--teal)">' + typeLabel(q) + '</div>' +
+          '<div style="font-size:12px;font-weight:800;line-height:1.7;margin-top:2px">' + esc(q.q) + '</div>' +
+          '<div style="font-size:11.5px;font-weight:700;color:#1F5F43;margin-top:4px">الصح: ' + esc(rightText(q)) + '</div>' +
+          (q.why ? '<div style="font-size:11px;font-weight:600;color:var(--ink-3);margin-top:4px;line-height:1.8">' + esc(q.why) + '</div>' : '') +
+          (q.source ? '<div style="font-size:10px;font-weight:800;color:#6C7B73;margin-top:4px">راجع مذكرة: ' + esc(q.source) + '</div>' : '') +
           '</div>';
       });
       html += '</div>';
@@ -1915,9 +1994,8 @@ svg{display:block}
     var ask = $('prAsk');
     if (ask) {
       ask.addEventListener('click', function () {
-        var first = wrong[0].q;
         location.hash = 'chat';
-        if (window.daftarAsk) window.daftarAsk('اشرحلي النقطة دي من ' + subject() + ': ' + first.q);
+        if (window.daftarAsk) window.daftarAsk('اشرحلي النقطة دي من ' + subject() + ': ' + wrong[0].q);
       });
     }
   }
@@ -1935,6 +2013,7 @@ svg{display:block}
         $('prStart').hidden = false;
         return;
       }
+      quizThin = res.j.thin === true;
       quiz = { questions: res.j.questions, i: 0, answers: [] };
       $('prStrip').hidden = false;
       startTicker();
