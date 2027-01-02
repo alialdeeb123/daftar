@@ -558,6 +558,32 @@ svg{display:block}
 #gate .gnote{margin:14px 0 0;font-size:11.5px;color:var(--ink-3);font-weight:600}
 [hidden]{display:none!important}
 
+/* creator splash: the first thing a person sees, and a 1.5s hello after that */
+#splash{
+  position:fixed;inset:0;z-index:50;background:var(--paper);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:30px 26px calc(26px + env(safe-area-inset-bottom,0px));
+  transition:opacity .32s ease;
+}
+#splash.out{opacity:0;pointer-events:none}
+#splash[hidden]{display:none!important}
+#splash .face{
+  width:148px;height:148px;border-radius:50%;overflow:hidden;flex:none;
+  border:3px solid rgba(11,107,95,.20);background:var(--teal-soft);
+  box-shadow:0 22px 44px -26px rgba(7,71,63,.9);
+}
+#splash .face img{display:block;width:100%;height:100%;object-fit:cover}
+#splash .nm{margin:20px 0 0;font-size:31px;font-weight:900;letter-spacing:-.8px;color:var(--ink);line-height:1.15}
+#splash .role{margin:7px 0 0;font-size:12.5px;font-weight:800;color:var(--teal);letter-spacing:.3px}
+#splash .hi{margin:16px 0 0;max-width:290px;font-size:13px;font-weight:600;color:var(--ink-2);line-height:1.95}
+#splash .go{margin-top:26px;min-width:190px}
+#splash .tap{margin-top:16px;font-size:10.5px;font-weight:700;color:var(--ink-3)}
+@media (max-width:340px){
+  #splash .face{width:126px;height:126px}
+  #splash .nm{font-size:27px}
+  #splash .hi{font-size:12.5px;max-width:260px}
+}
+
 /* a small, dismissible prayer reminder: top of the screen, away from the
    composer and the nav, and only while the app is open and visible */
 #salawat{
@@ -583,6 +609,15 @@ svg{display:block}
 <link rel="apple-touch-icon" href="/icon-192.png">
 </head>
 <body>
+<div id="splash" hidden>
+  <div class="face"><img id="splashImg" src="/creator.jpg" alt="Alialdeeb" decoding="async" /></div>
+  <p class="nm">Alialdeeb</p>
+  <p class="role">صانع التطبيق</p>
+  <p class="hi" id="splashHi">أهلاً بيك في دفتر — مساعدك في مذاكرة مواد التجارة.</p>
+  <button class="btn primary go" id="splashGo" type="button">ابدأ الآن</button>
+  <p class="tap" id="splashTap" hidden>دوس في أي حتة تكمل</p>
+</div>
+
 <div class="app" id="app">
   <div id="gate">
     <div class="gate-card">
@@ -2170,6 +2205,61 @@ svg{display:block}
     refreshSuggest();
   }
 
+  /* ---------------- creator splash ---------------- */
+
+  var SPLASH_LS = 'daftar.welcome.v1';
+  var splashActive = false;
+  var splashTimer = null;
+
+  function hideSplash() {
+    var el = $('splash');
+    if (!el || el.hidden) return;
+    if (splashTimer) { clearTimeout(splashTimer); splashTimer = null; }
+    splashActive = false;
+    el.classList.add('out');
+    el.onclick = null;
+    setTimeout(function () { el.hidden = true; }, 340);
+    // The reminder waited for this moment, so it does not fight the splash.
+    if (window.daftarFirstReminder) window.daftarFirstReminder();
+  }
+
+  function showSplash(first) {
+    var el = $('splash');
+    if (!el || splashActive) return false;
+    var gate = $('gate');
+    if (gate && !gate.hidden) return false;   // never over the sign-in screen
+    splashActive = true;
+    el.hidden = false;
+    el.classList.remove('out');
+    var go = $('splashGo');
+    var hi = $('splashHi');
+    var tap = $('splashTap');
+    if (first) {
+      if (go) { go.hidden = false; go.onclick = hideSplash; }
+      if (hi) hi.hidden = false;
+      if (tap) tap.hidden = true;
+      el.onclick = null;
+    } else {
+      if (go) go.hidden = true;
+      if (hi) hi.hidden = true;
+      if (tap) tap.hidden = false;
+      el.onclick = hideSplash;
+      splashTimer = setTimeout(hideSplash, 1500);
+    }
+    return true;
+  }
+
+  // Called when the gate closes, so it never covers the sign-in screen.
+  window.daftarSplash = function () {
+    var seen = true;
+    try { seen = localStorage.getItem(SPLASH_LS) === '1'; } catch (e) { seen = false; }
+    var shown = showSplash(!seen);
+    if (shown && !seen) {
+      try { localStorage.setItem(SPLASH_LS, '1'); } catch (e) { /* private mode */ }
+    }
+    return shown;
+  };
+
   /* ---------------- the prayer reminder ---------------- */
 
   var salawatEl = null;
@@ -2186,6 +2276,7 @@ svg{display:block}
   function showSalawat() {
     var gate = $('gate');
     if (gate && !gate.hidden) return false;   // never over the sign-in screen
+    if (splashActive) return false;           // and never over the splash
     if (salawatVisible()) return false;       // one at a time
     if (!salawatEl) {
       salawatEl = document.createElement('div');
@@ -2386,6 +2477,7 @@ svg{display:block}
   function close() {
     gate.setAttribute('hidden', '');
     if (window.daftarWho) window.daftarWho();
+    if (window.daftarSplash) window.daftarSplash();
     if (window.daftarFirstReminder) window.daftarFirstReminder();
   }
   function say(t) { note.textContent = t; }
