@@ -356,23 +356,35 @@ async function readUsers() {
   if (!raw) return { v: 1, updated: null, users: [] };
   try {
     const j = JSON.parse(raw);
-    if (j && Array.isArray(j.users)) return { v: 1, updated: j.updated || null, users: j.users };
+    if (j && Array.isArray(j.users)) {
+      const doc = { v: 1, updated: j.updated || null, users: j.users };
+      if (j.nameReset !== 1) {
+        // Names written before this rule cannot be trusted to be typed ones.
+        doc.users.forEach((u) => { u.name = ''; u.typed = false; });
+        doc.nameReset = 1;
+        try { await writeUsers(doc); } catch (e) { /* read on regardless */ }
+      }
+      return doc;
+    }
   } catch (e) { /* corrupt: start again rather than fail the sign-in */ }
   return { v: 1, updated: null, users: [] };
 }
 
 async function writeUsers(doc) {
-  const out = { v: 1, updated: new Date().toISOString(), users: doc.users.slice(0, 1000) };
+  const out = { v: 1, updated: new Date().toISOString(), nameReset: 1, users: doc.users.slice(0, 1000) };
   await blobWriteText(USERS_PATH, JSON.stringify(out));
   return out;
 }
 
+// The name a person sees in the app is only ever the one they typed. The Google
+// profile name is kept beside it for reference and never becomes the display
+// name, so a new account is always asked, whatever its Google profile says.
 async function recordUser(payload) {
   const now = new Date().toISOString();
   const doc = await readUsers();
   const found = doc.users.find((u) => u.sub === payload.sub);
   if (found) {
-    found.name = payload.name || found.name;
+    found.gname = payload.name || found.gname || '';
     found.email = payload.email || found.email;
     found.picture = payload.picture || found.picture;
     found.lastAt = now;
@@ -380,7 +392,9 @@ async function recordUser(payload) {
   } else {
     doc.users.push({
       sub: payload.sub,
-      name: payload.name || '',
+      name: '',
+      typed: false,
+      gname: payload.name || '',
       email: payload.email || '',
       picture: payload.picture || '',
       firstAt: now,
@@ -389,6 +403,13 @@ async function recordUser(payload) {
     });
   }
   return writeUsers(doc);
+}
+
+// One time: older records hold names that came from a Google profile or from the
+// old device-wide value, and there is no way to tell those from a typed name.
+// They are cleared once, so every account is asked for its own name from here on.
+function typedName(u) {
+  return u && u.typed === true ? String(u.name || '').trim() : '';
 }
 
 // ---------------------------------------------------------------- app config
@@ -747,7 +768,7 @@ module.exports = async function handler(req, res) {
       try {
         const doc = await readUsers();
         const u = doc.users.find((x) => x.sub === sub);
-        if (u) user = { name: u.name || '', email: u.email || '', picture: u.picture || '' };
+        if (u) user = { name: typedName(u), email: u.email || '', picture: u.picture || '' };
       } catch (e) { /* keep the session even if the list is unreadable */ }
     }
     return json(res, 200, {
@@ -770,11 +791,16 @@ module.exports = async function handler(req, res) {
     if (!name) return json(res, 400, { error: 'empty_name' });
     try {
       const doc = await readUsers();
-      const u = doc.users.find((x) => x.sub === sub);
-      if (u) {
-        u.name = name;
-        await writeUsers(doc);
+      let u = doc.users.find((x) => x.sub === sub);
+      if (!u) {
+        // The sign-in record is written at auth time; if that failed, the name
+        // they just typed must still land on the server.
+        u = { sub, name: '', typed: false, gname: '', email: '', picture: '', firstAt: new Date().toISOString(), logins: 0 };
+        doc.users.push(u);
       }
+      u.name = name;
+      u.typed = true;
+      await writeUsers(doc);
       return json(res, 200, { ok: true, name });
     } catch (e) {
       console.error('name save failed: ' + e.message);
@@ -804,7 +830,12 @@ module.exports = async function handler(req, res) {
       console.error('could not record the user: ' + e.message);
     }
     res.setHeader('set-cookie', USER_COOKIE + '=' + userCookieValue(payload.sub) + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + COOKIE_MAX_AGE);
-    return json(res, 200, { ok: true, user: { name: payload.name || '', email: payload.email || '', picture: payload.picture || '' } });
+    let shown = '';
+    try {
+      const doc = await readUsers();
+      shown = typedName(doc.users.find((x) => x.sub === payload.sub));
+    } catch (e) { /* the page asks /me anyway */ }
+    return json(res, 200, { ok: true, user: { name: shown, email: payload.email || '', picture: payload.picture || '' } });
   }
 
   if (action === 'user-logout') {
