@@ -574,17 +574,56 @@ async function chunksForQuestion(mod, question, subject) {
 // it can actually see, and every one it names has to be found in the text by a
 // quote before it is accepted. Nothing is invented.
 
-const ORDINALS = 'الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي عشر|الثاني عشر|[0-9٠-٩]+';
-// A heading does not always start the line in a scanned book: the page marker
-// often sits in front of it ("=== صفحة ١٢ === الفصل الأول"), and the printed
-// numbering can come first ("١. الفصل الأول"). Both forms are matched here.
-const HEAD_START = '(?:^|\\n|===|[)\\]\\(»:|\\-–—])';
-const HEAD_RE = new RegExp(
-  HEAD_START +
-    '[ \\t]*(?:[0-9٠-٩]{1,3}[ \\t]*[-.)ـ][ \\t]*)?(?:#{1,4}[ \\t]*)?' +
-    '((?:الفصل|الباب|الوحدة|المحاضرة|الدرس|الجزء)[ \\t]*(?:' + ORDINALS + ')?[^\\n]{0,70})',
-  'g'
+const HEAD_WORDS = ['الفصل', 'الباب', 'الوحدة', 'المحاضرة', 'الدرس', 'الجزء'];
+// The ordinal after the heading word, including the feminine forms a scanned
+// book uses ("الوحدة الأولى"), and the printed digits.
+const ORDINAL_RE = new RegExp(
+  '^(?:الحادي عشر|الثاني عشر|الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر' +
+    '|الأولى|الثانية|الثالثة|الرابعة|الخامسة|السادسة|السابعة|الثامنة|التاسعة|العاشرة|[0-9٠-٩]{1,3})(?![\\u0621-\\u064A])'
 );
+const SEP_RE = /^[ \t]*[:：\-–—][ \t]*/;
+// Words that mean the line kept going into the sentence instead of naming a
+// chapter. A heading is a name, not a clause.
+const HEAD_STOP = ['ولكن', 'وإذا', 'إذا', 'أي', 'حيث', 'بينما', 'وذلك', 'علمت', 'ذلك', 'هذه', 'هذا',
+  'وهو', 'وهي', 'قد', 'كان', 'كانت', 'يكون', 'تكون', 'يبدأ', 'تبدأ', 'ثم', 'بل', 'لكن', 'عندما',
+  'وهذا', 'وهذه', 'ويمكن', 'يمكن', 'نحو', 'كذلك'];
+
+// A heading line, or null. The line may start with the page marker and a
+// printed number; after the heading word it needs an ordinal or a colon/dash,
+// and the name it carries has to stay short and free of sentence words.
+function headingOnLine(line) {
+  const raw = String(line || '');
+  let lead = raw.length - raw.replace(/^[ \t]+/, '').length;
+  let rest = raw.slice(lead);
+  const mark = rest.match(/^===\s*صفحة\s*[0-9٠-٩]+\s*===\s*/);
+  if (mark) { lead += mark[0].length; rest = rest.slice(mark[0].length); }
+  const num = rest.match(/^[0-9٠-٩]{1,3}\s*[.)\-ـ]\s*/);
+  if (num) { lead += num[0].length; rest = rest.slice(num[0].length); }
+  const word = HEAD_WORDS.find((w) => rest.indexOf(w) === 0);
+  if (!word) return null;
+  let after = rest.slice(word.length).replace(/^[ \t]+/, '');
+  let sep = '';
+  const ord = after.match(ORDINAL_RE);
+  if (ord) {
+    sep = ord[0];
+    after = after.slice(ord[0].length);
+    const colon = after.match(/^[ \t]*[:：][ \t]*/);
+    if (colon) { sep += ':'; after = after.slice(colon[0].length); }
+  } else {
+    const dash = after.match(SEP_RE);
+    if (!dash) return null;                  // "الوحدة من السلعة..." is prose
+    sep = dash[0].trim();
+    after = after.slice(dash[0].length);
+  }
+  const tail = String(after).split(/[.،؛؟!]/)[0].replace(/\s+/g, ' ').trim();
+  if (tail.length > 60) return null;         // a sentence that ran on
+  const words = tail ? tail.split(' ') : [];
+  if (words.some((w) => HEAD_STOP.indexOf(w) > -1)) return null;
+  const title = (word + (sep ? ' ' + sep : '') + (tail ? ' ' + tail : '')).replace(/\s+/g, ' ').trim();
+  if (title.length > 90) return null;
+  return { title, offset: lead };
+}
+
 const PAGE_RE = /===\s*صفحة\s*([0-9٠-٩]+)\s*===/g;
 
 function normAr(t) {
@@ -602,14 +641,15 @@ function normAr(t) {
 function headingHits(text) {
   const src = String(text || '');
   const hits = [];
-  HEAD_RE.lastIndex = 0;
-  let m;
-  while ((m = HEAD_RE.exec(src))) {
-    const title = String(m[1] || '').replace(/\s+/g, ' ').trim();
-    if (!title || title.length < 4) continue;
-    const start = m.index + (m[0].length - m[1].length);
-    hits.push({ title: title.slice(0, 90), start });
-    if (hits.length > 60) break;
+  const lines = src.split('\n');
+  let at = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const h = headingOnLine(lines[i]);
+    if (h && h.title.length >= 4) {
+      hits.push({ title: h.title.slice(0, 90), start: at + h.offset });
+      if (hits.length > 60) break;
+    }
+    at += lines[i].length + 1;
   }
   return hits;
 }
@@ -1199,4 +1239,4 @@ module.exports = async (req, res) => {
 
 module.exports.deriveChapters = deriveChapters;
 module.exports.chapterScan = chapterScan;
-module.exports._internal = { deriveChapters, chapterScan, headingHits, parseModelJson, normalizeQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt, chaptersFromHeadings, chaptersFromQuotes, blocksFromPages, quoteStart, normAr };
+module.exports._internal = { deriveChapters, chapterScan, headingHits, headingOnLine, parseModelJson, normalizeQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt, chaptersFromHeadings, chaptersFromQuotes, blocksFromPages, quoteStart, normAr };
