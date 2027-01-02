@@ -34,7 +34,7 @@ let goodModel = null;
 const BUDGET_MS = Number(process.env.ASK_BUDGET_MS || 12000);
 const OCR_BUDGET_MS = Number(process.env.OCR_BUDGET_MS || 25000);
 
-const MODES = ['ask', 'example', 'solve', 'quiz', 'ocr', 'summarize', 'suggest'];
+const MODES = ['ask', 'example', 'solve', 'quiz', 'ocr', 'summarize', 'suggest', 'chapters', 'chapter'];
 
 // How much of the key one client can spend. Each entry is a sliding minute.
 const LIMITS = {
@@ -45,12 +45,14 @@ const LIMITS = {
   ocr: { n: 6, ms: 60000 },
   summarize: { n: 10, ms: 60000 },
   suggest: { n: 8, ms: 60000 },
+  chapters: { n: 10, ms: 60000 },
+  chapter: { n: 10, ms: 60000 },
 };
 
 // A second, much looser ceiling per network address. A class on one campus
 // Wi-Fi must never feel this; it is only here so one machine cannot hammer the
 // model key. The real per-minute limits above count the account, not the IP.
-const NET_LIMITS = { ask: 400, example: 300, solve: 300, quiz: 120, ocr: 120, summarize: 200, suggest: 160 };
+const NET_LIMITS = { ask: 400, example: 300, solve: 300, quiz: 120, ocr: 120, summarize: 200, suggest: 160, chapters: 200, chapter: 200 };
 
 // Daily allowances. Per person, then a project-wide safety cap.
 const USER_DAY_LIMIT = Number(process.env.ASK_USER_DAY_LIMIT || 40);
@@ -566,6 +568,218 @@ async function chunksForQuestion(mod, question, subject) {
   }
 }
 
+// ---------------------------------------------------------------- chapters
+// A chapter list is only ever built from the material itself. First the headings
+// the note already has; if there are none, the model may point at the chapters
+// it can actually see, and every one it names has to be found in the text by a
+// quote before it is accepted. Nothing is invented.
+
+const ORDINALS = 'الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|الحادي عشر|الثاني عشر|[0-9٠-٩]+';
+// A heading does not always start the line in a scanned book: the page marker
+// often sits in front of it ("=== صفحة ١٢ === الفصل الأول"), and the printed
+// numbering can come first ("١. الفصل الأول"). Both forms are matched here.
+const HEAD_START = '(?:^|\\n|===|[)\\]\\(»:|\\-–—])';
+const HEAD_RE = new RegExp(
+  HEAD_START +
+    '[ \\t]*(?:[0-9٠-٩]{1,3}[ \\t]*[-.)ـ][ \\t]*)?(?:#{1,4}[ \\t]*)?' +
+    '((?:الفصل|الباب|الوحدة|المحاضرة|الدرس|الجزء)[ \\t]*(?:' + ORDINALS + ')?[^\\n]{0,70})',
+  'g'
+);
+const PAGE_RE = /===\s*صفحة\s*([0-9٠-٩]+)\s*===/g;
+
+function normAr(t) {
+  return String(t || '')
+    .replace(/[ًٌٍَُِّْـ]/g, '')
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Chapters the note already names. Each one runs to the next heading.
+function headingHits(text) {
+  const src = String(text || '');
+  const hits = [];
+  HEAD_RE.lastIndex = 0;
+  let m;
+  while ((m = HEAD_RE.exec(src))) {
+    const title = String(m[1] || '').replace(/\s+/g, ' ').trim();
+    if (!title || title.length < 4) continue;
+    const start = m.index + (m[0].length - m[1].length);
+    hits.push({ title: title.slice(0, 90), start });
+    if (hits.length > 60) break;
+  }
+  return hits;
+}
+
+// detail, when given, collects the headings that were found but folded into the
+// chapter above them because their own text was too short to stand alone.
+function chaptersFromHeadings(text, detail) {
+  const src = String(text || '');
+  const hits = headingHits(src);
+  if (hits.length < 2) return [];
+  // A table of contents repeats every title at the top of the note. The body
+  // heading comes later, so the last occurrence of a title is the real one.
+  const byTitle = new Map();
+  hits.forEach((h) => { byTitle.set(normAr(h.title).slice(0, 40), h); });
+  const uniq = Array.from(byTitle.values()).sort((a, b) => a.start - b.start);
+  if (uniq.length < 2) return [];
+  const out = [];
+  for (let i = 0; i < uniq.length; i++) {
+    const start = uniq[i].start;
+    const end = i + 1 < uniq.length ? uniq[i + 1].start : src.length;
+    const chars = end - start;
+    if (chars < 150) {                      // a stray line, not a chapter
+      if (detail && detail.dropped) detail.dropped.push({ title: uniq[i].title, chars });
+      continue;
+    }
+    out.push({ title: uniq[i].title, start, end, chars });
+  }
+  return out;
+}
+
+// No headings at all: the book's own page numbers, grouped into readable blocks.
+function blocksFromPages(text) {
+  const src = String(text || '');
+  const marks = [];
+  PAGE_RE.lastIndex = 0;
+  let m;
+  while ((m = PAGE_RE.exec(src))) marks.push({ page: m[1], at: m.index });
+  if (marks.length < 3) return [];
+  const target = 22000;
+  const out = [];
+  let i = 0;
+  while (i < marks.length) {
+    const start = marks[i].at;
+    let j = i;
+    while (j + 1 < marks.length && marks[j + 1].at - start < target) j++;
+    const end = j + 1 < marks.length ? marks[j + 1].at : src.length;
+    if (end - start >= 500) {
+      out.push({
+        title: j > i ? `صفحات ${marks[i].page}–${marks[j].page}` : `صفحة ${marks[i].page}`,
+        start, end, chars: end - start,
+      });
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+// The model names chapters it can see, quoting the first words of each. A quote
+// that cannot be found in the note means that chapter is dropped, not invented.
+function quoteStart(src, quote) {
+  const words = String(quote || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, 5);
+  if (words.length < 3) return -1;
+  const pattern = words
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\s\\u064B-\\u0652\\u0640\\u200c-\\u200f]*[\\s\\S]{0,40}?');
+  try {
+    const re = new RegExp(pattern);
+    const m = re.exec(src);
+    return m ? m.index : -1;
+  } catch (e) {
+    return -1;
+  }
+}
+
+function chaptersFromQuotes(text, items) {
+  const src = String(text || '');
+  const found = [];
+  (items || []).forEach((it) => {
+    const title = String((it && it.title) || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    const quote = String((it && (it.quote || it.anchor)) || '');
+    if (!title || quote.length < 12) return;
+    const at = quoteStart(src, quote);
+    if (at < 0) return;                       // not in the note: not a chapter
+    found.push({ title, at });
+  });
+  if (found.length < 2) return [];
+  found.sort((a, b) => a.at - b.at);
+  const out = [];
+  for (let i = 0; i < found.length; i++) {
+    const start = found[i].at;
+    const end = i + 1 < found.length ? found[i + 1].at : src.length;
+    if (end - start < 150) continue;
+    out.push({ title: found[i].title, start, end, chars: end - start });
+  }
+  return out;
+}
+
+// The deterministic part of the derivation, shared with the admin report: the
+// note's own headings first, then its own page numbers. No model, no guessing.
+// The app only offers a chapter picker when there is more than one chapter, so
+// a single block stays "no chapters" here exactly as it always did.
+function deriveChapters(text) {
+  const scan = chapterScan(text);
+  if (scan.chapters.length < 2) return { from: 'none', chapters: [] };
+  return { from: scan.from, chapters: scan.chapters };
+}
+
+// The same derivation, plus the bookkeeping needed to answer "how much of this
+// note do the chapters actually account for": text before the first chapter,
+// any gap between chapters, text after the last one, and headings that were
+// found but folded away. Nothing here invents a chapter.
+function chapterScan(text) {
+  const src = String(text || '');
+  const detail = { dropped: [] };
+  let from = 'none';
+  let chapters = chaptersFromHeadings(src, detail);
+  if (chapters.length >= 2) from = 'headings';
+  else {
+    chapters = blocksFromPages(src);
+    from = chapters.length ? 'pages' : 'none';
+  }
+  const gaps = [];
+  let at = 0;
+  chapters.forEach((c) => {
+    if (c.start > at) gaps.push({ at, chars: c.start - at });
+    at = c.end;
+  });
+  if (at < src.length) gaps.push({ at, chars: src.length - at });
+  gaps.forEach((g) => {
+    g.text = String(src.slice(g.at, g.at + 160)).replace(/\s+/g, ' ').trim();
+  });
+  const coveredChars = chapters.reduce((a, c) => a + c.chars, 0);
+  return {
+    from,
+    chapters,
+    dropped: detail.dropped,
+    headChars: chapters.length ? chapters[0].start : src.length,
+    tailChars: chapters.length ? Math.max(0, src.length - chapters[chapters.length - 1].end) : 0,
+    gaps,
+    coveredChars,
+    totalChars: src.length,
+  };
+}
+
+function chapterPrompt(subject) {
+  return [
+    STYLE,
+    `المادة: ${subject || 'المادة'}.`,
+    'المطلوب: تلخيص فصل واحد من مذكرة المادة، من النص المرفق فقط.',
+    'قواعد صارمة:',
+    '1) كل كلمة في التلخيص والقوانين والتريكات لازم تكون موجودة في النص المرفق. ممنوع تجيب حاجة من بره.',
+    '2) لو حاجة مش موجودة في النص، ما تخترعهاش، وحطها في "missing" كجملة قصيرة تقول إيه الناقص.',
+    '3) التريكات = اللي بيتسأل في الامتحان والغلطات الشائعة، بس لو النص بيقولها أو بيلزم منها لزوم واضح.',
+    '4) القوانين: اكتب المعادلة زي ما هي في النص، وجنبها استخدامها في سطر.',
+    'ردّك في صيغة JSON بالشكل ده بالظبط:',
+    '{"title":"اسم الفصل","summary":["نقطة","نقطة"],"laws":[{"name":"اسم القانون","formula":"المعادلة","use":"بيتستخدم في إيه"}],"tricks":["تريكة"],"missing":["النص مش بيقول ..."]}',
+  ].join('\n');
+}
+
+function chapterListPrompt(subject) {
+  return [
+    STYLE,
+    `المادة: ${subject || 'المادة'}.`,
+    'هات فهرس المذكرة: الفصول اللي موجودة فعلاً في النص المرفق، بترتيبها.',
+    'لكل فصل اكتب اسمه زي ما هو في النص، واقتبس أول ١٠ كلمات من بدايته بالحرف في "quote".',
+    'ممنوع تخترع فصل مش موجود. لو النص مش مقسوم فصول، رجّع {"chapters":[]}.',
+    'ردّك في صيغة JSON: {"chapters":[{"title":"...","quote":"..."}]}',
+  ].join('\n');
+}
+
 // ---------------------------------------------------------------- handler
 
 module.exports = async (req, res) => {
@@ -608,8 +822,11 @@ module.exports = async (req, res) => {
     });
   }
 
-  // Daily allowance, per person and for the project as a whole.
-  const usage = await bumpUsage(mod, sub);
+  // Daily allowance, per person and for the project as a whole. The chapter list
+  // is derived and cached, and a cached chapter summary costs nothing, so those
+  // two are billed only when they actually call the model.
+  const metered = mode !== 'chapters' && mode !== 'chapter';
+  const usage = metered ? await bumpUsage(mod, sub) : null;
   if (usage && usage.userLeft < 0) {
     return json(res, 429, {
       error: 'user_daily',
@@ -742,6 +959,167 @@ module.exports = async (req, res) => {
       });
     }
 
+    // ---------------------------------------------------------- chapter list
+    if (mode === 'chapters') {
+      if (typeof mod.notesFull !== 'function') {
+        return json(res, 503, { ok: false, error: 'notes_unavailable', detail: 'السيرفر لسه بيجهّز. جرّب تاني بعد شوية.' });
+      }
+      const full = await mod.notesFull(subject);
+      const notes = (full && full.notes) || [];
+      if (!notes.length) {
+        return json(res, 200, { ok: true, mode, subject, chapters: [], empty: 'no_notes' });
+      }
+      const version = full.version || 'v1';
+      const slug = normAr(subject || 'all').replace(/[^a-z0-9\u0600-\u06FF]+/gi, '-').slice(0, 40) || 'all';
+      const cachePath = `cache/daftar-chapters-${slug}-${version}.json`;
+
+      let cached = null;
+      try {
+        const raw = await mod.blobReadText(cachePath, 8000);
+        if (raw) cached = JSON.parse(raw);
+      } catch (e) { cached = null; }
+      if (cached && Array.isArray(cached.chapters) && cached.chapters.length) {
+        return json(res, 200, { ok: true, mode, subject, version, from: cached.from, chapters: cached.chapters, cached: true, notes: notes.length });
+      }
+
+      // The whole subject as one text, so a chapter slice is a plain substring.
+      let text = '';
+      notes.forEach((n) => {
+        text += `\n\n=== مذكرة: ${n.title} ===\n\n` + String(n.text || '');
+      });
+
+      const derived = deriveChapters(text);
+      let chapters = derived.chapters;
+      let from = derived.from;
+      if (chapters.length < 2) {
+        // Ask the model only to point at chapters it can see, then keep the ones
+        // whose quote is really in the text.
+        const u = await bumpUsage(mod, sub);
+        if (u && u.userLeft < 0) {
+          return json(res, 429, { error: 'user_daily', detail: `وصلت لحد النهاردة: ${arNum(u.userLimit)} سؤال. الحصة بترجع بكرة الصبح، ومذاكرتك كلها محفوظة.` });
+        }
+        const sample = text.slice(0, 30000);
+        try {
+          const out = await runModel(
+            [{ text: `النص:\n${sample}` }],
+            { system: chapterListPrompt(subject), temperature: 0.1, maxTokens: 900 },
+            started + BUDGET_MS
+          );
+          const j = parseModelJson(out.text) || {};
+          chapters = chaptersFromQuotes(text, list(j.chapters));
+          if (chapters.length >= 2) from = 'model';
+        } catch (e) {
+          console.error('chapter list failed: ' + e.message);
+        }
+      }
+      if (chapters.length < 2) {
+        chapters = blocksFromPages(text);
+        if (chapters.length >= 2) from = 'pages';
+      }
+      if (chapters.length < 2) {
+        // Honest dead end: the note is one block of text with no chapters in it.
+        return json(res, 200, {
+          ok: true, mode, subject, version, chapters: [], from: 'none',
+          reason: 'no_structure',
+          detail: 'المذكرة دي مش مقسومة فصول، فمفيش فصول أختار منها. تقدر تلخّص صورة من الكشكول.',
+          notes: notes.length,
+        });
+      }
+      const clean = chapters.map((c, i) => ({
+        id: 'c' + (i + 1),
+        title: c.title,
+        chars: c.chars,
+        pages: Math.max(1, Math.round(c.chars / 1800)),
+      }));
+      try {
+        await mod.blobWriteText(cachePath, JSON.stringify({ v: 1, from, at: new Date().toISOString(), chapters: clean }));
+      } catch (e) { console.error('chapter cache write failed: ' + e.message); }
+      console.log(`chapters ok from=${from} n=${clean.length} subject=${subject}`);
+      return json(res, 200, { ok: true, mode, subject, version, from, chapters: clean, cached: false, notes: notes.length });
+    }
+
+    // ---------------------------------------------------------- one chapter
+    if (mode === 'chapter') {
+      if (typeof mod.notesFull !== 'function') {
+        return json(res, 503, { ok: false, error: 'notes_unavailable', detail: 'السيرفر لسه بيجهّز. جرّب تاني بعد شوية.' });
+      }
+      const id = str(data.id, 12);
+      if (!id) return json(res, 400, { error: 'bad_chapter' });
+      const wantRefresh = data.refresh === true;
+      const full = await mod.notesFull(subject);
+      const notes = (full && full.notes) || [];
+      if (!notes.length) return json(res, 200, { ok: true, mode, chapters: [], empty: 'no_notes' });
+      const version = full.version || 'v1';
+      const slug = normAr(subject || 'all').replace(/[^a-z0-9\u0600-\u06FF]+/gi, '-').slice(0, 40) || 'all';
+
+      let listDoc = null;
+      try {
+        const raw = await mod.blobReadText(`cache/daftar-chapters-${slug}-${version}.json`, 8000);
+        if (raw) listDoc = JSON.parse(raw);
+      } catch (e) { listDoc = null; }
+
+      let text = '';
+      notes.forEach((n) => {
+        text += `\n\n=== مذكرة: ${n.title} ===\n\n` + String(n.text || '');
+      });
+      const derived2 = deriveChapters(text);
+      const ranges = derived2.chapters;
+      const from = derived2.from;
+
+      const idx = Number(String(id).replace(/[^0-9]/g, '')) - 1;
+      const range = ranges[idx];
+      if (!range) return json(res, 404, { error: 'no_chapter', detail: 'الفصل ده مش موجود في المذكرة.' });
+
+      const cachePath = `cache/daftar-chapter-${slug}-${version}-${id}.json`;
+      if (!wantRefresh) {
+        try {
+          const raw = await mod.blobReadText(cachePath, 8000);
+          if (raw) {
+            const hit = JSON.parse(raw);
+            if (hit && hit.chapter) {
+              return json(res, 200, Object.assign({ ok: true, mode, cached: true, from }, hit));
+            }
+          }
+        } catch (e) { /* fall through to a fresh summary */ }
+      }
+
+      const u = await bumpUsage(mod, sub);
+      if (u && u.userLeft < 0) {
+        return json(res, 429, { error: 'user_daily', detail: `وصلت لحد النهاردة: ${arNum(u.userLimit)} سؤال. الحصة بترجع بكرة الصبح، ومذاكرتك كلها محفوظة.` });
+      }
+      if (u && u.globalLeft < 0) {
+        return json(res, 429, { error: 'global_daily', detail: `خلاص استهلكنا حصة النهاردة. الأسئلة بترجع ${RESET_LABEL}، استعمل الوقت ده في مراجعة المذكرات.` });
+      }
+
+      const slice = text.slice(range.start, Math.min(range.end, range.start + 22000));
+      const thin = slice.length < 1200;
+      const out = await runModel(
+        [{ text: `النص (فصل واحد من مذكرة ${subject || 'المادة'}):\n${slice}` }],
+        { system: chapterPrompt(subject), temperature: 0.2, maxTokens: 1900 },
+        started + BUDGET_MS
+      );
+      const j = parseModelJson(out.text) || {};
+      const chapter = {
+        id,
+        title: str(j.title, 90) || range.title,
+        summary: list(j.summary).map((x) => str(x, 400)).filter(Boolean).slice(0, 10),
+        laws: list(j.laws)
+          .map((x) => ({ name: str(x && x.name, 80), formula: str(x && x.formula, 160), use: str(x && x.use, 200) }))
+          .filter((x) => x.name || x.formula)
+          .slice(0, 12),
+        tricks: list(j.tricks).map((x) => str(x, 400)).filter(Boolean).slice(0, 8),
+        missing: list(j.missing).map((x) => str(x, 200)).filter(Boolean).slice(0, 6),
+        chars: range.chars,
+        thin,
+        from,
+      };
+      console.log(`chapter ok id=${id} from=${from} chars=${slice.length} ms=${Date.now() - started}`);
+      try {
+        await mod.blobWriteText(cachePath, JSON.stringify({ chapter, from, at: new Date().toISOString() }));
+      } catch (e) { console.error('chapter cache write failed: ' + e.message); }
+      return json(res, 200, { ok: true, mode, cached: false, from, chapter });
+    }
+
     if (mode === 'ocr') {
       const raw = typeof data.image === 'string' ? data.image : '';
       if (!raw) return json(res, 400, { error: 'bad_image' });
@@ -819,4 +1197,6 @@ module.exports = async (req, res) => {
   }
 };
 
-module.exports._internal = { parseModelJson, normalizeQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt };
+module.exports.deriveChapters = deriveChapters;
+module.exports.chapterScan = chapterScan;
+module.exports._internal = { deriveChapters, chapterScan, headingHits, parseModelJson, normalizeQuestion, cleanSteps, quizPrompt, solvePrompt, summarizePrompt, suggestPrompt, examplePrompt, systemPrompt, chaptersFromHeadings, chaptersFromQuotes, blocksFromPages, quoteStart, normAr };
