@@ -110,6 +110,15 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .sheet-row.plain{color:var(--ink-2);font-weight:700}
 .sheet-row[disabled]{opacity:.55}
 .sheet-note{margin:-2px 6px 8px;font-size:11px;font-weight:600;color:var(--ink-3);line-height:1.8}
+#fbBox{padding:2px 2px 8px}
+#fbText{width:100%;box-sizing:border-box;resize:none;border:1px solid var(--line);border-radius:13px;
+  padding:10px 12px;font-family:inherit;font-size:12.5px;font-weight:600;line-height:1.8;color:var(--ink);background:#fff}
+#fbText:focus{outline:none;border-color:var(--teal)}
+.sheet-msg{margin:8px 4px 0;font-size:11.5px;font-weight:700;line-height:1.7}
+.sheet-msg.ok{color:var(--teal-d)}
+.nonotes{display:flex;gap:7px;align-items:flex-start;margin:0 0 12px;padding:9px 11px;border-radius:12px;
+  background:var(--amber-soft);border:1px solid #F0DCB6;color:#7A5210;font-size:11.5px;font-weight:700;line-height:1.85}
+.sheet-msg.bad{color:var(--red)}
 .sheet-err{margin:2px 6px 6px;font-size:11.5px;font-weight:700;color:var(--red);line-height:1.75}
 .hello{flex:1;min-width:0}
 .hello .kicker{font-size:11.5px;color:var(--ink-3);font-weight:600;letter-spacing:.2px}
@@ -986,6 +995,12 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
           <span id="sheetEmail" dir="ltr"></span>
         </div>
       </div>
+      <button class="sheet-row" id="fbOpen" type="button">في مشكلة؟ قولنا</button>
+      <div id="fbBox" hidden>
+        <textarea id="fbText" rows="3" placeholder="اكتب المشكلة في سطرين…"></textarea>
+        <button class="btn primary wide" id="fbSend" type="button" style="margin-top:8px">ابعت</button>
+        <p class="sheet-msg" id="fbMsg" hidden></p>
+      </div>
       <button class="sheet-row danger" id="sheetOut" type="button">تسجيل خروج</button>
       <p class="sheet-note">خروج من التطبيق، وشاشة اختيار الحساب هتظهرلك المرة الجاية.</p>
       <p class="sheet-err" id="sheetErr" hidden></p>
@@ -1130,6 +1145,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function ask(q) {
     q = (q || '').trim();
     if (!q || busy) return;
+    try { localStorage.setItem('daftar.lastq', q.slice(0, 300)); } catch (e) { /* private mode */ }
     clearDemo();
     busy = true;
     input.disabled = true;
@@ -1150,7 +1166,9 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       .then(function (res) {
         t.remove();
         if (res.ok && res.j && res.j.answer) {
-          var html = fmt(res.j.answer);
+          var html = '';
+          if (res.j.note) html += '<div class="nonotes">' + esc(res.j.note) + '</div>';
+          html += fmt(res.j.answer);
           if (res.j.source) {
             html += '<div class="src">' + SRC_ICON + esc(res.j.source) + '</div>';
           }
@@ -1764,6 +1782,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function renderSolve(j, question) {
     var out = $('solveOut');
     var html = '<div class="ai-head"><span class="mark">د</span><b>دفتر</b><span>• بيحل معاك</span></div><div class="card answer">';
+    if (j.note) html += '<div class="nonotes">' + esc(j.note) + '</div>';
     if (j.title) html += '<h3>' + esc(j.title) + '</h3>';
     if (j.mistake) html += '<div class="errbanner">' + ICON_ALERT + '<span>' + esc(j.mistake) + '</span></div>';
     html += '<ol class="steps">';
@@ -1795,6 +1814,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
   function renderExample(j, question) {
     var out = $('solveOut');
     var html = '<div class="ai-head"><span class="mark">د</span><b>دفتر</b><span>• بمثال من حياتك</span></div><div class="card answer">';
+    if (j.note) html += '<div class="nonotes">' + esc(j.note) + '</div>';
     html += paragraphs(j.answer);
     html += sourceLine(j.source);
     html += '<div class="foot"><button class="btn" id="exToChat">عايز مثال تاني</button><button class="btn primary" data-goto="practice">امتحنّي على كده</button></div>';
@@ -1814,6 +1834,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     text = String(text || '').trim();
     if (!text) return;
     lastProblem = text;
+    rememberAsked((solveMode === 'example' ? 'مثال: ' : 'مسألة: ') + text);
     solveBusy = true;
     var out = $('solveOut');
     var intro = $('solveIntro');
@@ -2231,6 +2252,69 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     setTimeout(function () { w.hidden = true; }, 200);
   }
 
+  function currentWhere() {
+    var r = (location.hash || '').replace('#', '') || 'home';
+    return r;
+  }
+
+  function lastAsked() {
+    try { return localStorage.getItem('daftar.lastq') || ''; } catch (e) { return ''; }
+  }
+
+  function rememberAsked(q) {
+    try { localStorage.setItem('daftar.lastq', String(q || '').slice(0, 300)); } catch (e) { /* private mode */ }
+  }
+
+  function openFeedback() {
+    var box = $('fbBox'), btn = $('fbOpen'), inp = $('fbText'), msg = $('fbMsg');
+    if (!box || !btn) return;
+    box.hidden = false;
+    btn.disabled = true;
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    if (inp) inp.focus();
+  }
+
+  function sendFeedback() {
+    var box = $('fbBox'), btn = $('fbOpen'), inp = $('fbText'), send = $('fbSend'), msg = $('fbMsg');
+    if (!send || send.disabled) return;
+    var v = String((inp && inp.value) || '').trim();
+    if (!v) { if (inp) inp.focus(); return; }
+    send.disabled = true;
+    if (msg) { msg.hidden = true; msg.textContent = ''; }
+    fetch('./api/admin?action=feedback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        message: v,
+        where: currentWhere(),
+        last: lastAsked(),
+        name: acctName || '',
+      }),
+    })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok && !!(j && j.ok), j: j || {} }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          var e = new Error(res.j.detail || '');
+          e.fromServer = true;
+          throw e;
+        }
+        if (inp) inp.value = '';
+        if (box) box.hidden = true;
+        if (btn) btn.disabled = false;
+        send.disabled = false;
+        if (msg) { msg.className = 'sheet-msg ok'; msg.textContent = 'وصلت، شكراً. هشوفها.'; msg.hidden = false; }
+      })
+      .catch(function (e) {
+        send.disabled = false;
+        if (msg) {
+          msg.className = 'sheet-msg bad';
+          // The server's own Arabic reason, or a plain one. Never a raw error.
+          msg.textContent = (e && e.fromServer && e.message) ? e.message : 'مش قادر أبعت دلوقتي. جرّب تاني.';
+          msg.hidden = false;
+        }
+      });
+  }
+
   function signOut() {
     var out = $('sheetOut'), err = $('sheetErr');
     if (!out || out.disabled) return;
@@ -2404,6 +2488,23 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     if (salawatEl) salawatEl.classList.remove('on');
   }
 
+  // Just above the composer of the screen that is open (and always above the
+  // nav), so it never sits on the box the person is typing in, on the chips
+  // above it, or on the page header. Recomputed when the screen changes.
+  function placeSalawat() {
+    if (!salawatEl) return;
+    var navH = 0;
+    var nav = $('nav');
+    if (nav) navH = Math.round(nav.getBoundingClientRect().height) || 0;
+    var comp = document.querySelector('.screen.is-active .composer');
+    var compH = 0;
+    if (comp) {
+      var cr = comp.getBoundingClientRect();
+      if (cr.height > 0) compH = Math.round(cr.height);
+    }
+    salawatEl.style.bottom = (navH + compH + 12) + 'px';
+  }
+
   function showSalawat() {
     var gate = $('gate');
     if (gate && !gate.hidden) return false;   // never over the sign-in screen
@@ -2417,18 +2518,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       salawatEl.addEventListener('click', hideSalawat);
       document.body.appendChild(salawatEl);
     }
-    // Just above the composer (and always above the nav), so it never sits on
-    // the box the person is typing in or on the page header.
-    var navH = 0;
-    var nav = $('nav');
-    if (nav) navH = Math.round(nav.getBoundingClientRect().height) || 0;
-    var comp = document.querySelector('.screen.is-active .composer');
-    var compH = 0;
-    if (comp) {
-      var cr = comp.getBoundingClientRect();
-      if (cr.height > 0) compH = Math.round(cr.height);
-    }
-    salawatEl.style.bottom = (navH + compH + 12) + 'px';
+    placeSalawat();
     salawatAt = Date.now();
     salawatEl.classList.add('on');
     // It goes away on its own too, so it never sits there over the page.
@@ -2574,6 +2664,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     }
     window.addEventListener('hashchange', function () {
       syncSubjects();
+      if (salawatVisible()) setTimeout(placeSalawat, 60);
       // Entering the chat re-checks that subject's material, so new notes show up.
       if ((location.hash || '').replace('#', '') === 'chat') maybeSuggest(true);
     });
@@ -2596,6 +2687,10 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     if (cancelBtn) cancelBtn.addEventListener('click', sheetClose);
     var outBtn = $('sheetOut');
     if (outBtn) outBtn.addEventListener('click', signOut);
+    var fbBtn = $('fbOpen');
+    if (fbBtn) fbBtn.addEventListener('click', openFeedback);
+    var fbGo = $('fbSend');
+    if (fbGo) fbGo.addEventListener('click', sendFeedback);
     salawatAt = Date.now();
     // Every ~5 minutes, and only while the tab is visible, so time in the
     // background does not build up a reminder.
@@ -2606,6 +2701,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
       showSalawat();
     }, 30000);
     setInterval(paintHome, 60000);
+    window.addEventListener('resize', function () { if (salawatVisible()) placeSalawat(); });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
@@ -2658,7 +2754,7 @@ button.avatar:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
           location.reload();
           return;
         }
-        say('الدخول ماكملش. جرّب تاني بعد شوية.');
+        say((out.j && out.j.detail) ? String(out.j.detail) : 'الدخول ماكملش. جرّب تاني بعد شوية.');
       })
       .catch(function () { say('مش قادر أوصل للسيرفر. جرّب تاني.'); });
   }

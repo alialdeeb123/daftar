@@ -139,6 +139,13 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
       <div id="usersList"></div>
     </div>
 
+    <div class="card" id="fbCard" hidden>
+      <h2>رسايل الطلبة <span id="fbCount" class="badge">٠</span></h2>
+      <p class="muted small">اللي بيدوسوا "في مشكلة؟ قولنا" جوه التطبيق.</p>
+      <p id="fbEmpty" class="muted small" hidden>مفيش رسايل لسه.</p>
+      <div id="fbList"></div>
+    </div>
+
     <p class="hint">الصفحة دي سرية — لينكها <b>/admin.html</b> وكلمة السر معاك انت بس. أي حد يفتحها من غير كلمة السر مش هيقدر يعمل حاجة.</p>
   </div>
 </div>
@@ -224,6 +231,7 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
     });
     loadConfig();
     loadUsers();
+    loadFeedback();
   }
 
   function showSetup(){
@@ -672,6 +680,31 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
         box.appendChild(row);
       });
     }).catch(function () { el('usersCard').hidden = true; });
+  }
+
+  function loadFeedback() {
+    api('feedback-list').then(function (j) {
+      if (!j || !j.ok) { el('fbCard').hidden = true; return; }
+      el('fbCard').hidden = false;
+      var items = j.items || [];
+      el('fbCount').textContent = ar(items.length);
+      el('fbEmpty').hidden = items.length > 0;
+      var box = el('fbList');
+      box.innerHTML = '';
+      items.forEach(function (f) {
+        var row = mk('div', 'note');
+        var body = mk('div', 'body');
+        body.appendChild(mk('div', 'name', f.message || ''));
+        var meta = (f.name || 'بدون اسم');
+        if (f.email) meta += ' • ' + f.email;
+        if (f.where) meta += ' • الشاشة: ' + f.where;
+        if (f.at) meta += ' • ' + shortDate(f.at);
+        body.appendChild(mk('div', 'meta', meta));
+        if (f.last) body.appendChild(mk('div', 'meta', 'آخر سؤال: ' + f.last));
+        row.appendChild(body);
+        box.appendChild(row);
+      });
+    }).catch(function () { el('fbCard').hidden = true; });
   }
 
   api('session').then(function(j){
