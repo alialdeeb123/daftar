@@ -139,6 +139,14 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
       <div id="usersList"></div>
     </div>
 
+    <div class="card" id="chapCard" hidden>
+      <h2>فصول كل مادة</h2>
+      <p class="muted small">اللي القارئ بيلاقيه في مذكرات كل مادة، وكام من المذكرة فضل برّه الفصول.</p>
+      <button id="chapRun" class="ghost" type="button" style="margin-bottom:10px">اعرض التقرير</button>
+      <p id="chapMsg" class="muted small"></p>
+      <div id="chapTable"></div>
+    </div>
+
     <div class="card" id="fbCard" hidden>
       <h2>رسايل الطلبة <span id="fbCount" class="badge">٠</span></h2>
       <p class="muted small">اللي بيدوسوا "في مشكلة؟ قولنا" جوه التطبيق.</p>
@@ -232,6 +240,8 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
     loadConfig();
     loadUsers();
     loadFeedback();
+    el('chapCard').hidden = false;
+    el('chapRun').onclick = loadChaptersReport;
   }
 
   function showSetup(){
@@ -680,6 +690,38 @@ button{font-family:inherit;font-size:16px;border-radius:var(--r3);padding:12px 1
         box.appendChild(row);
       });
     }).catch(function () { el('usersCard').hidden = true; });
+  }
+
+  function loadChaptersReport() {
+    el('chapCard').hidden = false;
+    el('chapRun').disabled = true;
+    say(el('chapMsg'), 'بعدّ الفصول…');
+    api('chapters-report').then(function (j) {
+      el('chapRun').disabled = false;
+      if (!j || !j.ok) { say(el('chapMsg'), 'مش قادر أقرا المذكرات دلوقتي.', 'err'); return; }
+      say(el('chapMsg'), '');
+      var box = el('chapTable');
+      box.innerHTML = '';
+      (j.subjects || []).forEach(function (s) {
+        var card = mk('div', 'note');
+        var body = mk('div', 'body');
+        var head = s.subject + ' — ' + ar(s.chapters.length) + ' فصل';
+        body.appendChild(mk('div', 'name', head));
+        var meta = 'المذكرة: ' + ar(s.totalChars) + ' حرف • الطريقة: ' + s.from + ' • مغطى ' + ar(s.coverage) + '%';
+        body.appendChild(mk('div', 'meta', meta));
+        if (s.chapters.length) {
+          body.appendChild(mk('div', 'meta', s.chapters.map(function (c, i) {
+            return ar(i + 1) + '. ' + c.title + ' (' + ar(c.pages) + ' صفحة)';
+          }).join(' · ')));
+        }
+        (s.gaps || []).forEach(function (g) {
+          body.appendChild(mk('div', 'meta', 'برّه الفصول ' + ar(g.chars) + ' حرف: ' + g.text.slice(0, 110)));
+        });
+        if ((s.folded || []).length) body.appendChild(mk('div', 'meta', 'عناوين دخلت جوّه الفصل اللي قبلها: ' + s.folded.join(' · ')));
+        card.appendChild(body);
+        box.appendChild(card);
+      });
+    }).catch(function () { el('chapRun').disabled = false; say(el('chapMsg'), 'مش قادر أوصل للسيرفر.', 'err'); });
   }
 
   function loadFeedback() {
